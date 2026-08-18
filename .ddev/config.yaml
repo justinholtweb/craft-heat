@@ -1,0 +1,22 @@
+name: craft-heat
+type: php
+docroot: ""
+php_version: "8.3"
+webserver_type: nginx-fpm
+xdebug_enabled: false
+additional_hostnames: []
+additional_fqdns: []
+database:
+    type: mariadb
+    version: "10.11"
+use_dns_when_possible: true
+composer_version: "2"
+corepack_enable: false
+
+# Heat is a plugin package, not a site — this DDEV project exists so the test suite runs against a
+# pinned PHP with none of the host's own configuration bleeding in.
+#
+#   ddev start
+#   ddev composer install
+#   ddev test
+#   ddev test --filter CapacityModel

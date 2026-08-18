@@ -1,0 +1,53 @@
+{% extends '_layouts/cp' %}
+{% import 'heat/_partials/format.twig' as fmt %}
+
+{% do view.registerAssetBundle('justinholtweb\\heat\\web\\assets\\heat\\HeatAsset') %}
+
+{% block content %}
+    {% if runs is empty %}
+        <div class="zilch">
+            <p>{{ 'No runs kept yet.'|t('heat') }}</p>
+            <p class="light">{{ 'A run is a projection frozen with the machine and the assumptions it was made against, so a later one can be compared with it. Keep one before a release and one after.'|t('heat') }}</p>
+            <a href="{{ cpUrl('heat') }}" class="btn submit">{{ 'Go to the overview'|t('heat') }}</a>
+        </div>
+    {% else %}
+        <table class="heat-table">
+            <thead>
+                <tr>
+                    <th>{{ 'Run'|t('heat') }}</th>
+                    <th>{{ 'Taken'|t('heat') }}</th>
+                    <th>{{ 'Environment'|t('heat') }}</th>
+                    <th>{{ 'Ceiling'|t('heat') }}</th>
+                    <th>{{ 'Comfortable'|t('heat') }}</th>
+                    <th>{{ 'Falls over'|t('heat') }}</th>
+                    <th>{{ 'First wall'|t('heat') }}</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for run in runs %}
+                    <tr>
+                        <td style="text-align: left;">
+                            <a href="{{ cpUrl('heat/runs/' ~ run.id) }}">{{ run.label ?: 'Run #' ~ run.id }}</a>
+                            {% if not run.measured %}<span class="heat-estimated">{{ 'estimated'|t('heat') }}</span>{% endif %}
+                        </td>
+                        <td>{{ run.dateCreated ? run.dateCreated|datetime('short') : '—' }}</td>
+                        <td>{{ run.environment }}</td>
+                        <td>{{ fmt.rate(run.maxThroughput) }} {{ 'rps'|t('heat') }}</td>
+                        <td>{{ fmt.count(run.comfortableUsers) }}</td>
+                        <td>{{ fmt.count(run.breakingUsers) }}</td>
+                        <td style="text-align: left;">{{ run.bottleneck }}</td>
+                        <td>
+                            <form method="post" accept-charset="UTF-8">
+                                {{ csrfInput() }}
+                                {{ actionInput('heat/runs/delete') }}
+                                {{ hiddenInput('runId', run.id) }}
+                                <button type="submit" class="btn small">{{ 'Delete'|t('heat') }}</button>
+                            </form>
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    {% endif %}
+{% endblock %}

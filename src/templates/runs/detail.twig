@@ -1,0 +1,29 @@
+{% extends '_layouts/cp' %}
+
+{% do view.registerAssetBundle('justinholtweb\\heat\\web\\assets\\heat\\HeatAsset') %}
+
+{% block content %}
+    <p class="light">
+        {{ 'Taken {date} on {environment}, projecting the {mix} mix.'|t('heat', {
+            date: run.dateCreated ? run.dateCreated|datetime('short') : '—',
+            environment: run.environment,
+            mix: mixes[run.mix] ?? run.mix,
+        }) }}
+    </p>
+
+    {% if projection is null %}
+        <div class="heat-note heat-note--critical">
+            {{ 'This run’s stored detail could not be read, so only its headline numbers survive. They are in the runs list.'|t('heat') }}
+        </div>
+    {% else %}
+        <div class="heat-note">
+            {{ 'Replayed against the machine and the costs this run was taken with, not today’s — which is the point of keeping it.'|t('heat') }}
+        </div>
+
+        {% for finding in run.findings %}
+            <div class="heat-note heat-note--{{ finding.level }}">{{ finding.message }}</div>
+        {% endfor %}
+
+        {% include 'heat/_partials/projection.twig' with { projection: projection } only %}
+    {% endif %}
+{% endblock %}

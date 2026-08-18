@@ -1,0 +1,32 @@
+{#
+    Formatting helpers shared by every Heat screen.
+
+    Kept as Twig macros rather than a filter set on purpose: they are presentation decisions — when
+    a duration flips from milliseconds to seconds, how many significant figures a request rate
+    deserves — and having them here means the console output and the control panel can disagree
+    about style without either one having to change the other.
+#}
+
+{% macro duration(seconds) %}
+    {%- if seconds is null -%}
+        —
+    {%- elseif seconds >= 1 -%}
+        {{ seconds|number_format(2) }}s
+    {%- else -%}
+        {{ (seconds * 1000)|number_format(0) }}ms
+    {%- endif -%}
+{% endmacro %}
+
+{% macro rate(value) %}
+    {%- if value is null -%}
+        unlimited
+    {%- elseif value >= 100 -%}
+        {{ value|number_format(0) }}
+    {%- else -%}
+        {{ value|number_format(1) }}
+    {%- endif -%}
+{% endmacro %}
+
+{% macro count(value) %}
+    {%- if value is null -%}—{%- else -%}{{ value|number_format(0) }}{%- endif -%}
+{% endmacro %}

@@ -1,0 +1,105 @@
+{% extends '_layouts/cp' %}
+{% import '_includes/forms.twig' as forms %}
+
+{% do view.registerAssetBundle('justinholtweb\\heat\\web\\assets\\heat\\HeatAsset') %}
+
+{% block actionButton %}
+    {% if canRun %}
+        <div class="flex">
+            <form method="post" accept-charset="UTF-8">
+                {{ csrfInput() }}
+                {{ actionInput('heat/overview/measure') }}
+                {{ redirectInput('heat?mix=' ~ mix) }}
+                <button type="submit" class="btn submit">{{ 'Measure this site'|t('heat') }}</button>
+            </form>
+            <form method="post" accept-charset="UTF-8">
+                {{ csrfInput() }}
+                {{ actionInput('heat/overview/save') }}
+                {{ hiddenInput('mix', mix) }}
+                <button type="submit" class="btn">{{ 'Keep this projection'|t('heat') }}</button>
+            </form>
+        </div>
+    {% endif %}
+{% endblock %}
+
+{% block content %}
+    <div class="flex" style="margin-bottom: 20px; align-items: flex-end;">
+        <div>
+            {{ forms.selectField({
+                label: 'Traffic mix'|t('heat'),
+                instructions: 'What the visitors are doing. The mix changes the answer more than the hardware does.'|t('heat'),
+                id: 'heat-mix',
+                name: 'mix',
+                options: mixes,
+                value: mix,
+            }) }}
+        </div>
+    </div>
+
+    {% js %}
+        // A plain navigation rather than an Ajax refresh: the projection is the whole page, the URL
+        // should be the thing you can send to somebody, and there is no state worth preserving.
+        document.getElementById('heat-mix').addEventListener('change', function() {
+            window.location = '{{ cpUrl('heat')|raw }}?mix=' + encodeURIComponent(this.value);
+        });
+    {% endjs %}
+
+    {% if not isPro %}
+        <div class="heat-note">
+            {{ 'Lite models visitor traffic only. Editors saving entries and the queue work those saves create are excluded, and both are expensive — so this ceiling is higher than the one a site with people working in it would see.'|t('heat') }}
+        </div>
+    {% endif %}
+
+    {% if measurement.scenarios > 0 %}
+        <div class="heat-note">
+            {{ 'Costs measured {when} on {environment}, across {count} scenario(s).'|t('heat', {
+                when: measurement.measuredAt ? measurement.measuredAt|datetime('short') : 'at some point'|t('heat'),
+                environment: measurement.environments|join(', '),
+                count: measurement.scenarios,
+            }) }}
+            {% if canRun %}
+                <form method="post" accept-charset="UTF-8" style="display: inline;">
+                    {{ csrfInput() }}
+                    {{ actionInput('heat/overview/forget') }}
+                    {{ redirectInput('heat?mix=' ~ mix) }}
+                    <button type="submit" class="btn small">{{ 'Discard and go back to estimates'|t('heat') }}</button>
+                </form>
+            {% endif %}
+        </div>
+    {% else %}
+        <div class="heat-note heat-note--warning">
+            {{ 'Nothing has been measured on this site yet, so the per-request costs below are documented estimates for a typical Craft site. The shape of the answer is right; the numbers are not yours. A pass takes under a minute and sends a few dozen sequential requests.'|t('heat') }}
+        </div>
+    {% endif %}
+
+    {% if measuredElsewhere %}
+        <div class="heat-note heat-note--warning">
+            {{ 'These costs were measured on a different environment from this one. Costs from a laptop and a machine configured for production are each reasonable and together meaningless — measure again here, or set the machine overrides deliberately.'|t('heat') }}
+        </div>
+    {% endif %}
+
+    {% for finding in findings %}
+        <div class="heat-note heat-note--{{ finding.level }}">{{ finding.message }}</div>
+    {% endfor %}
+
+    {% include 'heat/_partials/projection.twig' with { projection: projection } only %}
+
+    <h2>{{ 'This machine'|t('heat') }}</h2>
+
+    <ul class="heat-advice">
+        {% for note in projection.resources.notes %}
+            <li>{{ note }}</li>
+        {% endfor %}
+    </ul>
+
+    {% set guessed = projection.resources.guessedFields() %}
+
+    {% if guessed is not empty %}
+        <div class="heat-note heat-note--warning">
+            {{ 'Heat could not read {fields} and had to infer them. If you know what production actually runs, set the numbers on the settings screen — an inferred worker count moves the ceiling further than anything else here.'|t('heat', {
+                fields: guessed|join(', '),
+            }) }}
+            <a href="{{ cpUrl('heat/settings') }}">{{ 'Settings'|t('heat') }}</a>
+        </div>
+    {% endif %}
+{% endblock %}

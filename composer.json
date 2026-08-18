@@ -1,0 +1,77 @@
+{
+    "name": "justinholtweb/craft-heat",
+    "description": "Find out how hot your Craft site can run before it melts — measures what a page really costs, then predicts what happens at 500, 5,000 and 50,000 visitors.",
+    "type": "craft-plugin",
+    "version": "5.0.0",
+    "keywords": [
+        "craft",
+        "cms",
+        "craftcms",
+        "craft-plugin",
+        "heat",
+        "load testing",
+        "capacity planning",
+        "performance",
+        "scalability",
+        "simulation",
+        "stress test",
+        "benchmark"
+    ],
+    "license": "proprietary",
+    "minimum-stability": "dev",
+    "prefer-stable": true,
+    "authors": [
+        {
+            "name": "Justin Holt",
+            "homepage": "https://justinholt.com"
+        }
+    ],
+    "support": {
+        "docs": "https://github.com/justinholtweb/craft-heat/blob/main/README.md",
+        "source": "https://github.com/justinholtweb/craft-heat",
+        "issues": "https://github.com/justinholtweb/craft-heat/issues"
+    },
+    "require": {
+        "php": "^8.2",
+        "ext-json": "*",
+        "craftcms/cms": "^5.3.0"
+    },
+    "require-dev": {
+        "craftcms/ecs": "dev-main",
+        "craftcms/phpstan": "dev-main",
+        "pestphp/pest": "^3.5"
+    },
+    "autoload": {
+        "psr-4": {
+            "justinholtweb\\heat\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "justinholtweb\\heat\\tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "pest",
+        "check-cs": "ecs check --ansi",
+        "fix-cs": "ecs check --fix --ansi",
+        "phpstan": "phpstan --memory-limit=1G"
+    },
+    "config": {
+        "allow-plugins": {
+            "yiisoft/yii2-composer": true,
+            "craftcms/plugin-installer": true,
+            "craftcms/generator": true,
+            "pestphp/pest-plugin": true
+        }
+    },
+    "extra": {
+        "name": "Heat",
+        "handle": "heat",
+        "developer": "Justin Holt",
+        "developerUrl": "https://justinholt.com",
+        "documentationUrl": "https://github.com/justinholtweb/craft-heat/blob/main/README.md",
+        "changelogUrl": "https://raw.githubusercontent.com/justinholtweb/craft-heat/main/CHANGELOG.md",
+        "class": "justinholtweb\\heat\\Plugin"
+    }
+}
