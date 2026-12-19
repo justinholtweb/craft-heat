@@ -188,8 +188,9 @@ writes the plan with mode `0600`, and prints the command to run. The file is a s
 credential: copy it over SSH rather than a chat window, and delete it afterwards. `ingest` only
 accepts results for a plan this site issued and that hasn't expired, deletes the plan's account,
 runs the editor and queue probes here (Pro), and stores the costs exactly as `heat/measure` does —
-`--save` keeps the projection too. An account whose plan is never ingested is cleared as an orphan
-by the next pass after the plan expires.
+`--save` keeps the projection too. The account expires with the plan, whether or not the results
+ever come back: after that it can't sign in, and it is deleted about a minute later by a queued job,
+or by Craft's garbage collection if the queue isn't running.
 
 ---
 

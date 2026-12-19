@@ -4,6 +4,7 @@ namespace justinholtweb\heat;
 
 use Craft;
 use craft\base\Plugin as BasePlugin;
+use craft\elements\User;
 use craft\events\RegisterComponentTypesEvent;
 use craft\events\RegisterGqlQueriesEvent;
 use craft\events\RegisterGqlSchemaComponentsEvent;
@@ -13,6 +14,7 @@ use craft\events\RegisterUserPermissionsEvent;
 use craft\helpers\Html;
 use craft\helpers\UrlHelper;
 use craft\log\MonologTarget;
+use craft\services\Gc;
 use craft\services\Gql;
 use craft\services\UserPermissions;
 use craft\web\UrlManager;
@@ -24,6 +26,7 @@ use justinholtweb\heat\gql\types\HeatProjectionRowType;
 use justinholtweb\heat\gql\types\HeatProjectionType;
 use justinholtweb\heat\gql\types\HeatRunType;
 use justinholtweb\heat\gql\types\HeatWallType;
+use justinholtweb\heat\measure\TestUser;
 use justinholtweb\heat\models\Settings;
 use justinholtweb\heat\services\Capacity;
 use justinholtweb\heat\services\Costs;
@@ -109,6 +112,7 @@ class Plugin extends BasePlugin
         $this->registerPermissions();
         $this->registerGraphQl();
         $this->registerMcp();
+        $this->registerProbeAccountExpiry();
 
         // As early as a plugin can act, which matters: everything expensive about a request is
         // still ahead of this point, and only what is ahead can be measured.
@@ -208,6 +212,24 @@ class Plugin extends BasePlugin
         }
 
         return $item;
+    }
+
+    /**
+     * Holds every throwaway account to the expiry written into its username: no sign-in after it,
+     * and deletion by garbage collection for any the delayed queue job missed — a site with no queue
+     * runner, or a job that failed. Neither handler touches a user without the probe prefix.
+     */
+    private function registerProbeAccountExpiry(): void
+    {
+        Event::on(User::class, User::EVENT_BEFORE_AUTHENTICATE, [TestUser::class, 'guardSignIn']);
+
+        Event::on(Gc::class, Gc::EVENT_RUN, function() {
+            try {
+                TestUser::sweep();
+            } catch (Throwable $e) {
+                Craft::warning('Heat could not sweep expired probe accounts: ' . $e->getMessage(), self::LOG_CATEGORY);
+            }
+        });
     }
 
     /**

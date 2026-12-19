@@ -5,7 +5,22 @@ All notable changes to Heat are documented here.
 Heat follows [semantic versioning](https://semver.org). The major version tracks Craft, so 5.x
 supports Craft 5 — the same convention the rest of the family uses.
 
-## 5.1.0 — unreleased
+## 5.1.1 — 2026-12-19
+
+### Security
+
+- A remote plan's throwaway account now expires with the plan. Before, an account whose plan was
+  never ingested kept working, with the password written in the plan file, until a later pass
+  happened to clear it. Now its expiry is part of its username: once that time has passed it can't
+  sign in, a queued job deletes it a minute later, and garbage collection deletes any the queue
+  missed. Accounts made for passes run on the server expire the same way, at the end of the pass's
+  time budget.
+- The warning `craft heat/measure/plan` prints said the account stopped working when the plan
+  expired. It didn't, and the warning now gives the expiry time and says what happens after it.
+- Probe accounts left over from 5.1.0, which carry no expiry, are deleted by the next pass or
+  garbage collection run once they are two hours old.
+
+## 5.1.0 — 2026-12-19
 
 Adds heat-load, MCP, GraphQL, a custom sidebar label and icon, and an accessibility pass. Nothing in
 the database changes, and every existing setting keeps its meaning.

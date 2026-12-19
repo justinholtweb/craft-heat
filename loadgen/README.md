@@ -107,8 +107,10 @@ php artisan heat:measure:plan --out=plan.json --ttl=900    # Craft 6
 This writes `plan.json` with mode `0600`, creates the throwaway account the logged-in phase signs in
 as, and prints the command to run. **The file contains a short-lived credential** and two signed
 tokens: copy it over a secure channel, and delete it when you are done. It expires after `--ttl`
-seconds (15 minutes by default, an hour at most), after which `heat-load` refuses it and the site
-ignores its tokens.
+seconds (15 minutes by default, an hour at most), after which `heat-load` refuses it, the site
+ignores its tokens and the account can no longer sign in. The account is deleted about a minute
+later by a queued job, or by garbage collection if the site's queue isn't running, so a plan that is
+never brought back doesn't leave a working password behind.
 
 **2. Run it** wherever you like:
 

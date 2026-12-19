@@ -111,7 +111,7 @@ class MeasureController extends Controller
             return ExitCode::USAGE;
         }
 
-        if (!$this->force && !$this->confirm('Heat will create a throwaway account for the plan to sign in as. It is deleted when the results are ingested. Continue?', true)) {
+        if (!$this->force && !$this->confirm('Heat will create a throwaway account for the plan to sign in as. It expires with the plan, and is deleted when the results are ingested or shortly after it expires. Continue?', true)) {
             return ExitCode::OK;
         }
 
@@ -145,7 +145,10 @@ class MeasureController extends Controller
 
         $this->heading('Keep the file to yourself');
         $this->stdout('  ' . $this->wrap(
-            'Warning: the plan holds the password of a throwaway account on this site and signed measurement tokens. Both stop working when the plan expires or its results are ingested, but until then treat it like any other credential: copy it over SSH, not a chat window, and delete it afterwards.',
+            sprintf(
+                'Warning: the plan holds the password of a throwaway account on this site and signed measurement tokens. The account and the tokens expire at %s UTC. After that the account can’t sign in, and it is deleted shortly afterwards — by a queued job, or by garbage collection if the queue isn’t running. Ingesting the results deletes it straight away. Until then treat the file like any other credential: copy it over SSH, not a chat window, and delete it afterwards.',
+                $plan->expiresAt()->format('Y-m-d H:i:s'),
+            ),
             2,
         ) . PHP_EOL . PHP_EOL, Console::FG_YELLOW);
 

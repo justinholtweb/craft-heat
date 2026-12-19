@@ -123,14 +123,17 @@ class Measure extends Component
         $log = null;
         $hasFloor = false;
 
+        // The tokens must outlive the whole pass, not just its first request — and the account
+        // expires with them, so the window that bounds one bounds the other.
+        $expiresAt = time() + max(Probe::TTL_SECONDS, $settings->maxRunSeconds + BinaryDriver::GRACE_SECONDS + 60);
+
         try {
-            $account = $this->throwawayAccount();
+            $account = $this->throwawayAccount($expiresAt);
 
             $plan = $this->buildPlan(
                 $pages,
                 $account,
-                // The tokens must outlive the whole pass, not just its first request.
-                max(Probe::TTL_SECONDS, $settings->maxRunSeconds + BinaryDriver::GRACE_SECONDS + 60),
+                $expiresAt,
                 $driver instanceof BinaryDriver ? self::USER_AGENT_HEAT_LOAD : self::USER_AGENT_PHP,
             );
 
@@ -185,10 +188,12 @@ class Measure extends Component
     /**
      * Writes a plan for `heat-load` to run from somewhere else.
      *
-     * The throwaway account is created now and lives until the results come back through
-     * {@see ingest()}, or until the plan expires and the next pass clears it as an orphan. The plan
-     * is remembered — its ID, expiry and account — for exactly as long as it is valid, so results
-     * can only be ingested for a plan this installation issued.
+     * The throwaway account is created now, and expires with the plan and its tokens: its expiry is
+     * written into its username, sign-in is refused after it, and a delayed queue job (or, failing
+     * that, garbage collection) deletes it shortly after. Ingesting the results deletes it sooner.
+     * The plan is remembered — its ID, expiry and account — for exactly as long as it is valid, so
+     * results can only be ingested for a plan this installation issued; nothing about the account's
+     * lifetime depends on that memory, which lives in the cache.
      *
      * @return array{plan: Plan, warnings: list<string>}
      */
@@ -202,10 +207,11 @@ class Measure extends Component
 
         $ttlSeconds = max(60, min(Plan::MAX_TTL_SECONDS, $ttlSeconds));
         $pages = $this->pages();
-        $account = $this->throwawayAccount();
+        $expiresAt = time() + $ttlSeconds;
+        $account = $this->throwawayAccount($expiresAt);
 
         try {
-            $plan = $this->buildPlan($pages, $account, $ttlSeconds, self::USER_AGENT_HEAT_LOAD);
+            $plan = $this->buildPlan($pages, $account, $expiresAt, self::USER_AGENT_HEAT_LOAD);
             $this->rememberPlan($plan, $account?->username);
         } catch (Throwable $e) {
             $account?->destroy();
@@ -468,10 +474,13 @@ class Measure extends Component
      * Writes down everything a client needs to run the pass.
      *
      * @param list<string> $pages
+     * @param int $expiresAt Unix time the plan, its tokens and its account all expire at.
      */
-    private function buildPlan(array $pages, ?TestUser $account, int $ttlSeconds, string $userAgent): Plan
+    private function buildPlan(array $pages, ?TestUser $account, int $expiresAt, string $userAgent): Plan
     {
         $settings = $this->settings();
+        $now = time();
+        $ttlSeconds = max(1, $expiresAt - $now);
 
         /** @var Targets $targets */
         $targets = Plugin::getInstance()->targets;
@@ -540,7 +549,7 @@ class Measure extends Component
         return Plan::build(
             id: bin2hex(random_bytes(8)),
             generator: sprintf('Heat %s (Craft %s)', Plugin::getInstance()->getVersion(), Craft::$app->getVersion()),
-            createdAt: new DateTimeImmutable(),
+            createdAt: new DateTimeImmutable('@' . $now),
             ttlSeconds: $ttlSeconds,
             environment: (string)(Craft::$app->env ?: 'unknown'),
             probeHeader: Probe::HEADER,
@@ -581,17 +590,13 @@ class Measure extends Component
 
     /**
      * A previous run may have been killed between creating a throwaway and deleting it. Clearing
-     * first, every time, is what stops that becoming a pile — except for the accounts belonging to
-     * plans still out on another machine, which are not orphans yet.
+     * first, every time, is what stops that becoming a pile. Only expired accounts go: an unexpired
+     * one belongs to a plan still out on another machine, or to a pass running right now, and its
+     * own username says so whether or not the cache still remembers the plan.
      */
     private function purgeOrphans(): void
     {
-        $live = array_values(array_filter(array_map(
-            static fn(array $plan): ?string => $plan['username'] ?? null,
-            $this->issuedPlans(),
-        )));
-
-        $orphans = TestUser::purgeOrphans($live) + WorkProbe::purgeOrphans();
+        $orphans = TestUser::sweep() + WorkProbe::purgeOrphans();
 
         if ($orphans > 0) {
             $this->notes[] = sprintf('Cleared %d leftover probe record(s) from an earlier run that did not finish.', $orphans);
@@ -615,13 +620,13 @@ class Measure extends Component
     }
 
     /**
-     * The account the logged-in phase signs in as, or null — with the reason recorded — if one
-     * cannot be made.
+     * The account the logged-in phase signs in as, expiring at `$expiresAt`, or null — with the
+     * reason recorded — if one cannot be made.
      */
-    private function throwawayAccount(): ?TestUser
+    private function throwawayAccount(int $expiresAt): ?TestUser
     {
         try {
-            return TestUser::create();
+            return TestUser::create($expiresAt);
         } catch (Throwable $e) {
             $this->skipped[] = 'user — ' . $e->getMessage();
 
