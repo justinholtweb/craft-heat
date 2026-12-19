@@ -1,0 +1,112 @@
+{#
+    The screen an admin lands on: what this machine can take, and what gives out first.
+#}
+{% import 'heat/_partials/format' as fmt %}
+
+<div class="heat-screen">
+    {% include 'heat/_partials/status' with { state: passState } only %}
+
+    {# A GET form with a button rather than a select that navigates on change: choosing an option
+       should never move the page out from under a keyboard or screen-reader user (WCAG 3.2.2). #}
+    <form class="heat-mix" method="get" action="{{ cpUrl('heat') }}">
+        <div>
+            <label for="heat-mix">{{ 'Traffic mix'|t('heat') }}</label>
+            <select id="heat-mix" name="mix" aria-describedby="heat-mix-hint">
+                {% for handle, label in mixes %}
+                    <option value="{{ handle }}" {{ handle == mix ? 'selected' }}>{{ label|t('heat') }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <button type="submit" class="btn">{{ 'Show this mix'|t('heat') }}</button>
+        <p id="heat-mix-hint" class="heat-mix__hint">{{ 'What the visitors are doing. The mix changes the answer more than the hardware does.'|t('heat') }}</p>
+    </form>
+
+    {% if not isPro %}
+        {{ fmt.note('notice', 'Lite models visitor traffic only. Editors saving entries and the queue work those saves create are excluded, and both are expensive — so this ceiling is higher than the one a site with people working in it would see.'|t('heat')) }}
+    {% endif %}
+
+    {% if measurement.scenarios > 0 %}
+        <div class="heat-note">
+            <p>
+                {{ 'Costs measured {when} on {environment}, across {count} scenario(s){client}.'|t('heat', {
+                    when: measurement.measuredAt ? measurement.measuredAt|datetime('short') : 'at some point'|t('heat'),
+                    environment: measurement.environments|join(', '),
+                    count: measurement.scenarios,
+                    client: measurement.client ? ', ' ~ ('sent by {client}'|t('heat', { client: measurement.client })) : '',
+                }) }}
+            </p>
+            {% if canRun %}
+                <form method="post" action="{{ cpUrl('heat/forget') }}" accept-charset="UTF-8">
+                    {{ csrf_field() }}
+                    <input type="hidden" name="return" value="heat?mix={{ mix|url_encode }}">
+                    <button type="submit" class="btn small">{{ 'Discard and go back to estimates'|t('heat') }}</button>
+                </form>
+            {% endif %}
+        </div>
+    {% else %}
+        {{ fmt.note('warning', 'Nothing has been measured on this site yet, so the per-request costs below are documented estimates for a typical Craft site. The shape of the answer is right; the numbers are not yours. A pass takes under a minute and sends a few dozen sequential requests.'|t('heat')) }}
+    {% endif %}
+
+    {% if measuredElsewhere %}
+        {{ fmt.note('warning', 'These costs were measured on a different environment from this one. Costs from a laptop and a machine configured for production are each reasonable and together meaningless — measure again here, or set the machine overrides deliberately.'|t('heat')) }}
+    {% endif %}
+
+    {% for finding in findings %}
+        {{ fmt.note(finding.level, finding.message) }}
+    {% endfor %}
+
+    {% include 'heat/_partials/projection' with { projection: projection } only %}
+
+    {% if lastPass %}
+        <h2>{{ 'The last measurement pass'|t('heat') }}</h2>
+
+        <p class="heat-prose-block">
+            {{ '{requests} requests in {seconds} seconds, sent by {client}. A bare Craft request costs {floor} before the templates do anything.'|t('heat', {
+                requests: lastPass.requests|number_format(0),
+                seconds: lastPass.durationSeconds|number_format(1),
+                client: lastPass.client,
+                floor: fmt.duration(lastPass.requestFloorMs / 1000)|striptags,
+            }) }}
+        </p>
+
+        {% if lastPass.notes is not empty %}
+            <h3>{{ 'What that means'|t('heat') }}</h3>
+            <ul class="heat-list">
+                {% for note in lastPass.notes %}
+                    <li>{{ note }}</li>
+                {% endfor %}
+            </ul>
+        {% endif %}
+
+        {% if lastPass.skipped is not empty %}
+            <h3>{{ 'Not measured'|t('heat') }}</h3>
+            <ul class="heat-list">
+                {% for skip in lastPass.skipped %}
+                    <li>{{ skip }}</li>
+                {% endfor %}
+            </ul>
+        {% endif %}
+    {% endif %}
+
+    <h2>{{ 'This machine'|t('heat') }}</h2>
+
+    <ul class="heat-list">
+        {% for note in projection.resources.notes %}
+            <li>{{ note }}</li>
+        {% endfor %}
+    </ul>
+
+    {% set guessed = projection.resources.guessedFields() %}
+
+    {% if guessed is not empty %}
+        <div class="heat-note heat-note--warning">
+            <p>
+                <span class="heat-note__kind">{{ 'Warning'|t('heat') }}:</span>
+                {{ 'Heat could not read {fields} and had to infer them. If you know what production actually runs, set the numbers in Heat’s settings — an inferred worker count moves the ceiling further than anything else here.'|t('heat', {
+                    fields: guessed|join(', '),
+                }) }}
+                {% if isAdmin %}<a href="{{ cpUrl('settings/plugins/heat') }}">{{ 'Open Heat’s settings'|t('heat') }}</a>{% endif %}
+            </p>
+        </div>
+    {% endif %}
+</div>

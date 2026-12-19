@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+    <!-- Single-colour silhouette of a thermometer. Craft tints this to match the control panel nav,
+         so it is one solid shape with no strokes and no fills of its own. -->
+    <path d="M32 4a10 10 0 0 0-10 10v24.3a14 14 0 1 0 20 0V14A10 10 0 0 0 32 4zm0 6a4 4 0 0 1 4 4v26.9l1.3.9a8 8 0 1 1-10.6 0l1.3-.9V14a4 4 0 0 1 4-4z"/>
+    <path d="M30 22h4v21.3a6 6 0 1 1-4 0z"/>
+    <path d="M45 14h8v4h-8zM45 22h6v4h-6zM45 30h8v4h-8z"/>
+</svg>

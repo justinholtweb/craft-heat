@@ -1,0 +1,349 @@
+/* Heat — control panel styles, for Craft 6.
+ *
+ * Every colour is one of Craft 6's own semantic tokens (`--c-text-*`, `--c-color-*`), with a
+ * light-theme fallback for the odd page that loads before the CP's stylesheet. Craft swaps the
+ * palette underneath those tokens for its dark theme, so Heat follows the control panel into dark
+ * mode rather than fighting it — and the contrast figures in ACCESSIBILITY.md hold in both themes.
+ *
+ * Colour never carries meaning alone here. Every verdict, every warning and every estimate is also
+ * a word, and usually an icon, because a fifth of men cannot tell the green "comfortable" bar from
+ * the orange "queueing" one and a screen reader cannot see either.
+ *
+ * Craft 6 loads this on every CP page, so every rule is scoped under a `.heat-` class.
+ */
+
+.heat-screen {
+    --heat-text: var(--c-text-default, #2b3642);
+    --heat-quiet: var(--c-text-quiet, #5e6b78);
+    --heat-border: var(--c-color-neutral-border-quiet, #bcc7d3);
+    --heat-surface: var(--c-surface-raised, #fff);
+    --heat-sunken: var(--c-color-neutral-fill-quiet, #e8eef5);
+    --heat-ok: var(--c-color-success-on-quiet, #1e4d3c);
+    --heat-ok-fill: var(--c-color-success-fill-quiet, #cff6e1);
+    --heat-ok-bar: var(--color-emerald-600, #337555);
+    --heat-warn: var(--c-color-warning-on-quiet, #633d12);
+    --heat-warn-fill: var(--c-color-warning-fill-quiet, #fcef90);
+    --heat-warn-bar: var(--color-yellow-600, #955c1d);
+    --heat-bad: var(--c-color-danger-on-quiet, #82231f);
+    --heat-bad-fill: var(--c-color-danger-fill-quiet, #fbeaea);
+    --heat-bad-bar: var(--color-red-600, #c82c22);
+    --heat-focus: var(--c-text-link, #2660e0);
+
+    color: var(--heat-text);
+}
+
+.heat-screen h2 {
+    margin: 32px 0 12px;
+}
+
+.heat-screen h3 {
+    margin: 20px 0 8px;
+}
+
+/* Visible focus for everything Heat draws. Craft's own buttons bring theirs. */
+.heat-screen a:focus-visible,
+.heat-screen select:focus-visible,
+.heat-screen summary:focus-visible,
+.heat-screen [tabindex]:focus-visible {
+    outline: 2px solid var(--heat-focus);
+    outline-offset: 2px;
+    border-radius: 2px;
+}
+
+.heat-visually-hidden {
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border-width: 0;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    position: absolute;
+    overflow: hidden;
+}
+
+/* --- The four headline numbers ----------------------------------------------------------------- */
+
+.heat-hero {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 1px;
+    background: var(--heat-border);
+    border: 1px solid var(--heat-border);
+    border-radius: 8px;
+    overflow: hidden;
+    margin: 0 0 24px;
+    padding: 0;
+}
+
+.heat-hero__cell {
+    background: var(--heat-surface);
+    padding: 18px 20px;
+    margin: 0;
+}
+
+.heat-hero__label {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--heat-quiet);
+    margin: 0 0 6px;
+}
+
+.heat-hero__value {
+    font-size: 28px;
+    line-height: 1.1;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    margin: 0;
+}
+
+.heat-hero__value--ok { color: var(--heat-ok); }
+.heat-hero__value--warn { color: var(--heat-warn); }
+.heat-hero__value--bad { color: var(--heat-bad); }
+
+.heat-hero__note {
+    font-size: 13px;
+    color: var(--heat-quiet);
+    margin-top: 6px;
+}
+
+/* --- Tables ------------------------------------------------------------------------------------- */
+
+.heat-table-wrap {
+    overflow-x: auto;
+}
+
+.heat-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+}
+
+.heat-table caption {
+    text-align: left;
+    caption-side: top;
+}
+
+.heat-table th {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--heat-quiet);
+    font-weight: 600;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--heat-border);
+    white-space: nowrap;
+    text-align: left;
+    vertical-align: bottom;
+}
+
+.heat-table tbody th {
+    text-transform: none;
+    letter-spacing: normal;
+    font-size: inherit;
+    color: var(--heat-text);
+    vertical-align: top;
+}
+
+.heat-table td {
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--heat-border);
+    vertical-align: top;
+}
+
+/* Numbers line up on the right so their digits compare at a glance; reading order is unchanged. */
+.heat-table .heat-num {
+    text-align: right;
+    white-space: nowrap;
+}
+
+.heat-table .heat-prose {
+    white-space: normal;
+    max-width: 52ch;
+}
+
+.heat-rank--binding {
+    font-weight: 600;
+}
+
+/* --- Load bar: decoration beside the percentage, which is the information. --------------------- */
+
+.heat-load {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+.heat-bar {
+    display: block;
+    height: 6px;
+    width: 70px;
+    border-radius: 3px;
+    background: var(--heat-sunken);
+    overflow: hidden;
+    flex: none;
+}
+
+.heat-bar__fill { display: block; height: 100%; background: var(--heat-ok-bar); }
+.heat-bar__fill--queueing { background: var(--heat-warn-bar); }
+.heat-bar__fill--failing { background: var(--heat-bad-bar); }
+
+/* --- Verdicts and badges: a word and a symbol, then colour. ------------------------------------ */
+
+.heat-verdict {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 8px;
+    border-radius: 9px;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.heat-verdict--ok { background: var(--heat-ok-fill); color: var(--heat-ok); }
+.heat-verdict--queueing { background: var(--heat-warn-fill); color: var(--heat-warn); }
+.heat-verdict--failing { background: var(--heat-bad-fill); color: var(--heat-bad); }
+
+.heat-badge {
+    display: inline-block;
+    font-size: 12px;
+    padding: 1px 7px;
+    border-radius: 9px;
+    background: var(--heat-sunken);
+    color: var(--heat-text);
+    margin-left: 4px;
+}
+
+/* --- Notes ---------------------------------------------------------------------------------------- */
+
+.heat-note {
+    max-width: 74ch;
+    padding: 10px 12px;
+    border-left: 4px solid var(--heat-border);
+    background: var(--heat-surface);
+    margin: 0 0 10px;
+    color: var(--heat-text);
+}
+
+.heat-note__kind {
+    font-weight: 600;
+}
+
+.heat-note--warning { border-left-color: var(--heat-warn-bar); background: var(--heat-warn-fill); color: var(--heat-warn); }
+.heat-note--critical { border-left-color: var(--heat-bad-bar); background: var(--heat-bad-fill); color: var(--heat-bad); }
+
+.heat-note p {
+    margin: 0;
+}
+
+.heat-note p + p,
+.heat-note form {
+    margin-top: 8px;
+}
+
+.heat-list {
+    margin: 8px 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.heat-list li {
+    padding: 10px 0 10px 20px;
+    border-bottom: 1px solid var(--heat-border);
+    position: relative;
+    max-width: 74ch;
+}
+
+.heat-list li::before {
+    content: '';
+    position: absolute;
+    left: 2px;
+    top: 18px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--heat-quiet);
+}
+
+.heat-prose-block {
+    max-width: 74ch;
+}
+
+.heat-quiet {
+    color: var(--heat-quiet);
+}
+
+/* --- The mix chooser and the action buttons ------------------------------------------------------ */
+
+.heat-mix {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 8px 12px;
+    margin: 0 0 20px;
+}
+
+.heat-mix label {
+    display: block;
+    font-weight: 600;
+    margin-bottom: 4px;
+}
+
+.heat-mix__hint {
+    flex-basis: 100%;
+    color: var(--heat-quiet);
+    margin: 0;
+    max-width: 74ch;
+}
+
+.heat-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.heat-actions form {
+    margin: 0;
+}
+
+/* --- The live status of a queued pass --------------------------------------------------------- */
+
+.heat-status:empty {
+    display: none;
+}
+
+.heat-status {
+    max-width: 74ch;
+    padding: 10px 12px;
+    border-left: 4px solid var(--heat-focus);
+    background: var(--heat-surface);
+    margin: 0 0 16px;
+}
+
+.heat-empty {
+    max-width: 60ch;
+    padding: 24px 0;
+}
+
+/* Nothing in Heat moves on its own except the status text, and that only changes, it never
+   animates. This keeps it that way if a theme adds transitions. */
+@media (prefers-reduced-motion: reduce) {
+    .heat-screen *,
+    .heat-screen *::before,
+    .heat-screen *::after {
+        animation: none !important;
+        transition: none !important;
+        scroll-behavior: auto !important;
+    }
+}
+
+/* Windows High Contrast / forced colours: keep the bars and badges visible. */
+@media (forced-colors: active) {
+    .heat-bar { border: 1px solid CanvasText; }
+    .heat-bar__fill { background: CanvasText; forced-color-adjust: none; }
+    .heat-verdict, .heat-badge { border: 1px solid CanvasText; }
+    .heat-note { border-left-color: CanvasText; }
+}

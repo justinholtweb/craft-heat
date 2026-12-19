@@ -1,0 +1,54 @@
+{#
+    Formatting helpers shared by every Heat screen.
+
+    Kept as Twig macros rather than a filter set on purpose: they are presentation decisions — when
+    a duration flips from milliseconds to seconds, how many significant figures a request rate
+    deserves — and having them here means the console output and the control panel can disagree
+    about style without either one having to change the other.
+
+    Units are words or <abbr>s with their expansion, never a bare "ms" a screen reader spells out.
+#}
+
+{% macro duration(seconds) %}
+    {%- if seconds is null -%}
+        <span aria-hidden="true">—</span><span class="heat-visually-hidden">{{ 'no finite time'|t('heat') }}</span>
+    {%- elseif seconds >= 1 -%}
+        {{ seconds|number_format(2) }}<abbr title="{{ 'seconds'|t('heat') }}">s</abbr>
+    {%- else -%}
+        {{ (seconds * 1000)|number_format(0) }}<abbr title="{{ 'milliseconds'|t('heat') }}">ms</abbr>
+    {%- endif -%}
+{% endmacro %}
+
+{% macro rate(value) %}
+    {%- if value is null -%}
+        {{ 'unlimited'|t('heat') }}
+    {%- elseif value >= 100 -%}
+        {{ value|number_format(0) }}
+    {%- else -%}
+        {{ value|number_format(1) }}
+    {%- endif -%}
+{% endmacro %}
+
+{% macro rps() %}<abbr title="{{ 'requests per second'|t('heat') }}">{{ 'rps'|t('heat') }}</abbr>{% endmacro %}
+
+{% macro count(value) %}
+    {%- if value is null -%}<span aria-hidden="true">—</span><span class="heat-visually-hidden">{{ 'none'|t('heat') }}</span>{%- else -%}{{ value|number_format(0) }}{%- endif -%}
+{% endmacro %}
+
+{#
+    A verdict is a word with a symbol beside it. The colour is the third signal, never the only one.
+#}
+{% macro verdict(verdict) %}
+    {%- set symbols = { ok: '✓', queueing: '◐', failing: '✕' } -%}
+    <span class="heat-verdict heat-verdict--{{ verdict.value }}"><span aria-hidden="true">{{ symbols[verdict.value] ?? '' }}</span>{{ verdict.label()|t('heat') }}</span>
+{%- endmacro %}
+
+{#
+    A note's kind is said in words ("Warning:") for anyone who cannot see the coloured border.
+#}
+{% macro note(level, message) %}
+    {%- set kinds = { critical: 'Critical'|t('heat'), warning: 'Warning'|t('heat'), notice: 'Note'|t('heat') } -%}
+    <div class="heat-note heat-note--{{ level }}">
+        <p><span class="heat-note__kind">{{ kinds[level] ?? 'Note'|t('heat') }}:</span> {{ message }}</p>
+    </div>
+{%- endmacro %}

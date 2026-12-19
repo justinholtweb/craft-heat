@@ -1,135 +1,119 @@
 # Accessibility
 
-Heat's control panel screens — the overview, the runs list, a run's detail and the settings — aim
-to meet **WCAG 2.2 level AA**. This file says what that means in practice, what has been checked and
-how, what has not been checked yet, and what is known to fall short.
+Heat's control panel screens — the overview, the runs list and a run's detail — and its settings
+aim to meet **WCAG 2.2 level AA**. This file says what that means in practice, what has been checked
+and how, what has not been checked yet, and what is known to fall short.
 
 ## Status
 
-**Target: WCAG 2.2 AA. Status: partially verified.** The markup, colours and copy have been
-reviewed and changed against the criteria below, and every colour pairing Heat chooses has had its
-contrast ratio calculated. The screens have **not** yet been tested in a browser with a keyboard, a
-screen reader or an automated checker — the environment this pass was done in has no Craft
-installation to render them in. Until that is done, treat this as "designed to conform", not
-"confirmed to conform". The gaps are listed under [Not yet verified](#not-yet-verified).
+**Target: WCAG 2.2 AA. Status: partially verified.** The markup, colours, script and copy were
+reviewed and changed against the criteria below; every colour pairing Heat chooses has had its
+contrast calculated in both of Craft 6's control panel themes; and the test suite renders every
+screen through a real Craft 6 install and checks it. The screens have **not** been used in a browser
+with a keyboard, a screen reader or an automated checker — the environment this pass was done in
+runs Craft headless. Until that is done, treat this as "designed to conform", not "confirmed to
+conform". The gaps are listed under [Not yet verified](#not-yet-verified).
 
 ## What was checked, and how
 
 | Check | How | Result |
 | --- | --- | --- |
-| Text and non-text contrast for Heat's own colours | Calculated with the WCAG 2.x relative-luminance formula, from the colour values in Craft 5.10's control panel stylesheet (`vendor/craftcms/cms/src/web/assets/cp/dist/css/cp.css`) | Table below. Two pairings that failed were replaced. |
-| Heading order and landmarks | Read through every template | One `h1` per page, drawn by Craft; Heat's headings start at `h2` and don't skip levels. Heat adds no landmarks of its own, so none are duplicated. |
-| Data tables | Read through every template | Every table has a `<caption>`, `scope` on every header cell, and a row header in the first column. |
-| Form labels, instructions and errors | Read through the settings template, and Craft's `_includes/forms/field.twig` | Every control is drawn through Craft's field macros, which label it and point `aria-describedby` at its instructions and errors. Every settings field is now given its errors. No setting is required, so none is marked as such. |
-| Templates compile | Each template tokenised and parsed with Twig | All six parse. |
-| Colour is never the only signal | Read through templates, CSS and console output | See [Changes](#changes). |
-| Console output | Read through the console controllers | Verdicts are words; `NO_COLOR` turns colour off. |
-| MCP and GraphQL descriptions | Read through `src/mcp` and `src/gql` | Plain sentences, with units and the meaning of each enum value spelled out. |
+| Text and non-text contrast for Heat's own colours | Calculated with the WCAG 2.x relative-luminance formula from the light and dark palettes in Craft 6.0.0-beta.2's control panel stylesheet (`craftcms/cms-assets`, `cp-*.css`) | Table below. Every pairing passes in both themes. |
+| Heading order and landmarks | Read through every template | One `h1` per screen, drawn by Craft from the `CpScreenResponse` title; Heat's headings start at `h2` (a visually hidden "Summary" heading introduces the headline figures) and don't skip levels. Heat adds no landmarks, so none are duplicated; each scrollable table is a labelled `region`. |
+| Data tables | Read through every template | Every table has a `<caption>` (visually hidden, since the heading above says the same), `scope` on every header, and a row header in the first column. Numbers are right-aligned with CSS only, so reading order is unchanged. |
+| Forms | Read through the templates and `settingsUi()` | The traffic-mix select has a `<label>` and `aria-describedby` for its hint. Settings are drawn by Craft's Ui toolkit (`Field::make()` with `instructions()`), which labels each control and ties its instructions and errors to it. No setting is required, so none is marked. |
+| Screens render | Pest feature tests over the overview, runs, a run, the settings screen and the status endpoint | All render; the tests also check the live region is present. |
+| Colour is never the only signal | Read through templates, CSS, script and console output | See [Changes](#changes). |
+| Console output | Read through the commands | Verdicts and finding levels are words; Symfony Console drops colour when `NO_COLOR` is set or output isn't a terminal. |
+| MCP and GraphQL descriptions | Read through `src/Mcp` and `src/Gql` | Plain sentences, units spelled out, the meaning of each enum value given. |
 
 ### Contrast
 
-Ratios are against the background each colour actually appears on. AA needs 4.5:1 for normal text,
-3:1 for large text (Heat's 28px semibold hero figures) and 3:1 for graphics that carry meaning.
+Ratios are against the surface each colour appears on — `#fff` (`--color-base-50`) in the light
+theme and `#26313c` in the dark. AA needs 4.5:1 for normal text, 3:1 for large text and 3:1 for
+graphics that carry meaning.
 
-| Foreground | Background | Ratio | Used for |
+| Foreground on background | Light | Dark | Used for |
 | --- | --- | --- | --- |
-| `--fg-subtle` (gray-550) | white | 5.88:1 | labels, notes, secondary text |
-| `--fg-subtle` (gray-550) | gray-100 | 4.96:1 | the "inferred" / "estimated" badges |
-| `--fg-subtle` (gray-550) | gray-050 | 5.46:1 | secondary text in a hovered table row |
-| `--fg-success` (teal-700) | white | 5.47:1 | "Comfortable up to" figure |
-| `--fg-warning` (amber-700) | white | 5.02:1 | "Estimates" figure, warning labels |
-| `--fg-error` | white | 5.07:1 | "Falls over at" figure, the binding resource, critical labels |
-| teal-800 | teal-550 at 16% over white / gray-050 | 6.41:1 / 6.01:1 | "Comfortable" verdict |
-| amber-800 | orange-400 at 20% over white / gray-050 | 6.04:1 / 5.67:1 | "Queueing" verdict |
-| red-700 | `--fg-error` at 16% over white / gray-050 | 4.99:1 / 4.66:1 | "Falling over" verdict |
-| teal-700 bar | gray-200 track | 3.79:1 | load bar, comfortable |
-| amber-700 bar | gray-200 track | 3.48:1 | load bar, queueing |
-| `--fg-error` bar | gray-200 track | 3.51:1 | load bar, falling over |
+| `--c-text-default` on surface | 12.29:1 | 10.60:1 | body text |
+| `--c-text-quiet` on surface | 5.45:1 | 6.13:1 | labels, notes, secondary text |
+| `--c-text-quiet` on `--color-base-100` | 5.03:1 | 5.08:1 | secondary text on a raised panel |
+| `--c-color-success-on-quiet` on `--c-color-success-fill-quiet` | 8.21:1 | 6.81:1 | "Comfortable" verdict |
+| `--c-color-warning-on-quiet` on `--c-color-warning-fill-quiet` | 8.11:1 | 6.80:1 | "Queueing" verdict, warning notes |
+| `--c-color-danger-on-quiet` on `--c-color-danger-fill-quiet` | 8.17:1 | 6.70:1 | "Falling over" verdict, critical notes |
+| success / warning / danger `on-quiet` text on surface | 9.62 / 9.52 / 9.50:1 | 8.86 / 8.87 / 8.82:1 | the headline figures |
+| emerald-600 / yellow-600 / red-600 bar on surface | 5.50 / 5.49 / 5.47:1 | 6.12 / 6.11 / 6.14:1 | load bars |
+| `--c-text-link` focus outline on surface | 5.48:1 | 6.13:1 | `:focus-visible` outline |
 
-Replaced because they failed:
-
-| Was | Ratio | Where |
-| --- | --- | --- |
-| `--enabled-color` (teal-550) text on white | 3.03:1 | "Comfortable up to" figure, "Comfortable" verdict (2.56:1 on its own tint) |
-| `--pending-color` (orange-400) text on white | 2.26:1 | "Estimates" figure, "Queueing" verdict (1.93:1 on its own tint) |
-| orange-400 bar on gray-200 | 1.57:1 | load bar, queueing |
-
-The control panel in Craft 5.10 has no dark theme — its stylesheet has no `prefers-color-scheme`
-rules — so there was no dark palette to check. Heat uses Craft's custom properties throughout, with
-literal fallbacks only where a token might be missing, so it follows whatever Craft does.
+Table rules use `--c-color-neutral-border-quiet` (2.57:1 in the light theme); they are decoration,
+not the only way to tell rows apart, so 1.4.11 does not apply to them.
 
 ## Changes
 
-- **Verdicts and states are words, never only colour.** The load ladder's verdict was already text;
-  now every load bar has its percentage written beside it (the bar is hidden from screen readers as
-  a picture of that number), and every coloured note says "Critical", "Warning" or "Note" above its
-  text. The binding resource carries the words "runs out first" for screen readers as well as its
-  red text.
-- **Nothing is only in a tooltip.** The utilisation figure used to be in a `title` attribute on the
-  bar; it is now visible text.
-- **Contrast**: the text and bar colours above.
-- **Tables** gained captions (visually hidden, since the heading above already says it), `scope` on
-  every header, row headers, and a real heading for the verdict column, which was blank. The runs
-  list's empty "actions" header now has a hidden label, and each Delete button says which run it
-  deletes.
-- **Abbreviations**: `rps` and "Requests/s" are `<abbr>` elements with "requests per second".
-- **The headline figures** are a description list (`dl`), so each number is read with its label.
-- **The traffic-mix picker** no longer reloads the page the moment its value changes. Arrowing
-  through a select fires a change for every option in some browsers, so a keyboard user was being
-  navigated away mid-choice (WCAG 3.2.2). It now has a "Show this mix" button.
-- **A queued pass is announced.** The overview has a polite live region that says when a pass is
-  queued, running, failed or finished, and offers a link to reload once it has finished, so nobody
-  has to reload the page to find out. The region stays in the page while empty, collapsed rather
-  than hidden, because some screen readers miss changes to a region that wasn't there before. The
-  Measure button points at it with `aria-describedby`.
-- **Settings errors** are passed to every field, so Craft ties each message to its control.
-- **Inline styles** moved into the stylesheet, so a user stylesheet can override them.
-- **Focus**: `:focus-visible` outlines for the links Heat draws itself; Craft styles its own
+- **Verdicts and states are words, never only colour.** The ladder's verdict is a word with a symbol
+  (✓ ◐ ✕) beside it, then colour. Every load bar has its percentage written beside it, and the bar
+  itself is `aria-hidden` as a picture of that number. Every coloured note starts with "Critical:",
+  "Warning:" or "Note:". The binding resource carries a "first to run out" badge, and an inferred
+  value an "inferred, not read" one.
+- **Nothing is only in a tooltip.** Heat 5 put the utilisation figure in a `title` on the bar; it is
+  visible text now.
+- **Contrast** uses Craft 6's semantic tokens, with light-theme fallbacks, so it follows the control
+  panel into dark mode — the numbers above.
+- **Tables**: captions, `scope`, row headers, a real heading for the verdict column (Heat 5's was
+  blank), a hidden label on the runs list's actions column, and each Delete button says which run it
+  deletes. Wide tables scroll inside a focusable, labelled region rather than the whole page.
+- **Abbreviations**: `rps`, "Requests/s", `ms` and `s` are `<abbr>` elements with their expansion;
+  "Typical" and "Slowest 5%" are explained in a sentence above the ladder; an em-dash standing for
+  "no value" is hidden and replaced by words for screen readers.
+- **The headline figures** are a description list, so each number is read with its label.
+- **The traffic-mix picker** no longer navigates the moment its value changes (Heat 5's did), which
+  moved keyboard users away mid-choice (3.2.2). It is a GET form with a "Show this mix" button.
+- **A queued pass is announced.** The overview has a polite, atomic live region that says when a pass
+  is queued, running, failed or finished, and offers a link to show the new projection once it has
+  finished. The region is in the page from the start, so a screen reader is already watching it when
+  it changes, and only writes when its text actually changes.
+- **Destructive actions ask first**: deleting a run confirms with the run's name.
+- **Focus**: `:focus-visible` outlines for everything Heat draws itself; Craft styles its own
   controls.
 - **Motion**: Heat animates nothing; a `prefers-reduced-motion` block makes sure nothing added later
   does without asking.
-- **Forced colours** (Windows high contrast): load bars keep an outline and a visible fill, and
+- **Forced colours** (Windows high contrast): load bars keep an outline and a visible fill, badges and
   verdicts a border.
-- **Console**: colour follows `NO_COLOR`, and every row still says its verdict in words.
+- **Console**: every row still says its verdict in words; colour follows `NO_COLOR`.
 
 ## Not yet verified
 
-These need doing on a real Craft install before claiming conformance:
+These need doing on a real Craft 6 install, in a browser, before claiming conformance:
 
-- A **keyboard-only pass** through every screen, including Craft's icon picker on the settings page
-  and the live status line's reload link.
-- A **screen reader pass** — VoiceOver with Safari and NVDA with Firefox at least — over the
-  headline figures, both tables and the live region. No screen reader has been run.
-- An **automated check** (axe or similar) on the rendered pages. None has been run.
-- **Zoom and reflow** at 400% and 320 CSS pixels wide. The tables do not wrap (`white-space:
-  nowrap`) and rely on Craft's content pane to scroll horizontally, which tables are allowed to do
-  under 1.4.10, but it has not been looked at.
+- A **keyboard-only pass** through every screen, including Craft's icon picker on the settings
+  screen, the scrollable table regions and the status line's link.
+- A **screen reader pass** — VoiceOver with Safari and NVDA with Firefox at least — over the headline
+  figures, both tables and the live region. None has been run.
+- An **automated check** (axe or similar) on the rendered screens. None has been run.
+- **Zoom and reflow** at 400% and 320 CSS pixels wide.
 - **Text spacing** (1.4.12) overrides.
-- The **live region's timing**: it polls every five seconds while a pass is queued or running, and
-  stops after half an hour.
+- The live region's behaviour inside Craft 6's Inertia navigation: the script re-attaches after
+  `inertia:navigate`, which has been reasoned about but not watched.
 
 ## Known limitations
 
-- `<abbr title>` is announced inconsistently by screen readers. "Requests per second" is written out
-  in full in the headline, which is where it matters most; inside the tables the abbreviation may be
-  read as "r p s".
+- `<abbr title>` is announced inconsistently by screen readers; "requests per second" is written out
+  in full in the headline, where it matters most.
 - The load bar's width is an inline `style`, because it is data rather than presentation.
-- Deleting a run asks for no confirmation. That is a usability gap rather than an accessibility
-  one, but it bites harder for anyone who has to work to find their place again.
-- The bullet markers in advice lists are decorative and are not announced.
-- The hero figures for "Comfortable up to" and "Falls over at" are coloured green and red; the label
-  above each says what it is, so the colour adds nothing a reader needs.
+- The bullet markers in advice lists are decorative and not announced.
+- The status line polls every five seconds while a pass is queued or running, and stops when it
+  finishes or fails; a pass left queued with no worker keeps it polling until the page is left.
 
 ## What Craft is responsible for
 
-Heat renders inside Craft's control panel and leans on it for: the page `h1` and landmarks, the
-sidebar and the navigation (including the custom label and icon, which Craft draws), flash
-messages and their announcement, form field markup and error association, the icon picker, focus
-styles on Craft's own controls, and the control panel's colour tokens. Problems with any of those
+Heat renders inside Craft's control panel and leans on it for: the screen `h1` and landmarks, the
+sidebar and navigation (including the custom label and icon, which Craft draws), flash messages and
+their announcement, the settings screen's form markup and error association, the icon picker, focus
+styles on Craft's own controls, the colour tokens and the dark theme. Problems with any of those
 belong with Craft — [craftcms/cms issues](https://github.com/craftcms/cms/issues).
 
 ## Reporting a problem
 
-Open an issue at [justinholtweb/craft-heat](https://github.com/justinholtweb/craft-heat/issues)
-with the screen, what you were trying to do, and the browser and assistive technology you were
-using. Accessibility problems are treated as bugs, not feature requests.
+Open an issue at [justinholtweb/craft-heat](https://github.com/justinholtweb/craft-heat/issues) with
+the screen, what you were trying to do, and the browser and assistive technology you were using.
+Accessibility problems are treated as bugs, not feature requests.

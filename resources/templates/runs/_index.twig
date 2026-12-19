@@ -1,0 +1,61 @@
+{% import 'heat/_partials/format' as fmt %}
+
+<div class="heat-screen">
+    {% if runs is empty %}
+        <div class="heat-empty">
+            <h2>{{ 'No runs kept yet'|t('heat') }}</h2>
+            <p>{{ 'A run is a projection frozen with the machine and the assumptions it was made against, so a later one can be compared with it. Keep one before a release and one after.'|t('heat') }}</p>
+            <a href="{{ cpUrl('heat') }}" class="btn submit">{{ 'Go to the overview'|t('heat') }}</a>
+        </div>
+    {% else %}
+        {% if not isPro %}
+            {{ fmt.note('notice', 'Lite keeps the most recent run. Pro keeps a history, so two projections can be compared — a single capacity number is a fact about today, and a pair of them is a fact about a change.'|t('heat')) }}
+        {% endif %}
+
+        <div class="heat-table-wrap" role="region" aria-label="{{ 'Kept runs'|t('heat') }}" tabindex="0">
+            <table class="heat-table">
+                <caption class="heat-visually-hidden">{{ 'Kept runs, newest first.'|t('heat') }}</caption>
+                <thead>
+                    <tr>
+                        <th scope="col">{{ 'Run'|t('heat') }}</th>
+                        <th scope="col">{{ 'Taken'|t('heat') }}</th>
+                        <th scope="col">{{ 'Environment'|t('heat') }}</th>
+                        <th scope="col" class="heat-num">{{ 'Ceiling'|t('heat') }}</th>
+                        <th scope="col" class="heat-num">{{ 'Comfortable'|t('heat') }}</th>
+                        <th scope="col" class="heat-num">{{ 'Falls over'|t('heat') }}</th>
+                        <th scope="col">{{ 'First wall'|t('heat') }}</th>
+                        {% if canRun %}<th scope="col"><span class="heat-visually-hidden">{{ 'Actions'|t('heat') }}</span></th>{% endif %}
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for run in runs %}
+                        {% set name = run.label ?: 'Run #{id}'|t('heat', { id: run.id }) %}
+                        <tr>
+                            <th scope="row">
+                                <a href="{{ cpUrl('heat/runs/' ~ run.id) }}">{{ name }}</a>
+                                {% if not run.measured %}<span class="heat-badge">{{ 'estimated costs'|t('heat') }}</span>{% endif %}
+                            </th>
+                            <td>{{ run.dateCreated ? run.dateCreated|datetime('short') : fmt.count(null) }}</td>
+                            <td>{{ run.environment }}</td>
+                            <td class="heat-num">{{ fmt.rate(run.maxThroughput) }} {{ fmt.rps() }}</td>
+                            <td class="heat-num">{{ fmt.count(run.comfortableUsers) }}</td>
+                            <td class="heat-num">{{ fmt.count(run.breakingUsers) }}</td>
+                            <td>{{ run.bottleneck ?: fmt.count(null) }}</td>
+                            {% if canRun %}
+                                <td>
+                                    <form method="post" action="{{ cpUrl('heat/runs/' ~ run.id ~ '/delete') }}" accept-charset="UTF-8"
+                                          data-heat-confirm="{{ 'Delete “{name}”? This cannot be undone.'|t('heat', { name: name }) }}">
+                                        {{ csrf_field() }}
+                                        <button type="submit" class="btn small">
+                                            {{ 'Delete'|t('heat') }}<span class="heat-visually-hidden"> {{ name }}</span>
+                                        </button>
+                                    </form>
+                                </td>
+                            {% endif %}
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% endif %}
+</div>

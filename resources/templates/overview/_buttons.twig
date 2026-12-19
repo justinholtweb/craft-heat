@@ -1,0 +1,16 @@
+{#
+    The overview's actions, in the screen header. Plain POST forms, so they work without JavaScript
+    and each button says exactly what it does.
+#}
+<div class="heat-actions">
+    <form method="post" action="{{ cpUrl('heat/measure') }}" accept-charset="UTF-8">
+        {{ csrf_field() }}
+        <input type="hidden" name="return" value="heat?mix={{ mix|url_encode }}">
+        <button type="submit" class="btn submit">{{ 'Measure this site'|t('heat') }}</button>
+    </form>
+    <form method="post" action="{{ cpUrl('heat/save') }}" accept-charset="UTF-8">
+        {{ csrf_field() }}
+        <input type="hidden" name="mix" value="{{ mix }}">
+        <button type="submit" class="btn">{{ 'Keep this projection'|t('heat') }}</button>
+    </form>
+</div>

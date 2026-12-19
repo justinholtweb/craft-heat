@@ -2,6 +2,10 @@
 
 **Find out how hot your Craft site can run before it melts.**
 
+> **Heat 6 is for Craft CMS 6**, and is a native Craft 6 plugin: Laravel services, Eloquent, Artisan,
+> Laravel's queue, scheduler, HTTP client and process runner — no Yii adapter. Upgrading from Heat 5?
+> Read [UPGRADING.md](UPGRADING.md). Heat 6 is a beta, like Craft 6.
+
 Heat measures what a request genuinely costs your site on your machine, then works out what happens
 when there are ten thousand of them — which resource runs out first, at how many visitors, and what
 to do about it.
@@ -97,18 +101,19 @@ What it measures, per scenario:
 | --- | --- |
 | Wall time | instrumentation inside the request, not the client's stopwatch |
 | **Real CPU time** | `getrusage()`, so *working* and *waiting* are actually distinguished |
-| Database time and query count | Yii's profiler, in a separate pass — see below |
+| Database time and query count | Laravel's `QueryExecuted` event, in a separate pass — see below |
 | Peak memory | what a worker has to be sized for |
 | **Whether PHP ran at all** | a 200 with no instrumentation header means a proxy or CDN answered |
 
 Two details carry more weight than the rest:
 
-**The profiler is not free, so it runs in its own pass.** Yii renders the raw SQL of every statement
-to use as a profiling label — real work, charged to the request being measured, and not a rounding
-error on a page running two hundred queries. So wall, CPU and memory are taken with profiling off,
-query count and database time with it on. Database timings are taken around execution itself, so the
-two passes compose without reconciliation. A tool whose measurement inflates the thing it measures
-is the exact failure this exists to avoid.
+**Counting queries runs in its own pass.** In Heat 5 that was essential — Yii's profiler renders the
+raw SQL of every statement as a label, real work charged to the request being measured. Laravel times
+every query anyway, so Heat 6's listener only adds a counter per statement; the two passes are kept
+regardless, so wall, CPU and memory are still taken with nothing listening, and the pass is the same
+in both versions. Database timings are taken around execution itself, so the two passes compose
+without reconciliation. A tool whose measurement inflates the thing it measures is the exact failure
+this exists to avoid.
 
 **CPU is measured, not inferred.** Wall time minus database time would charge a request blocked on a
 payment gateway to the CPU, and the model would then confidently recommend more cores that would not
@@ -116,7 +121,9 @@ help by a single request per second. What is left after real CPU and real databa
 as what it is: blocked on something else.
 
 The logged-in path is measured by creating a throwaway account, signing it in through the ordinary
-login action, and deleting it afterwards — no privileged shortcut, no session-forging endpoint. The
+login action — Laravel's way, with the `XSRF-TOKEN` cookie sent back as `X-XSRF-TOKEN`, exactly as a
+JavaScript front end would — and deleting it afterwards. No privileged shortcut, no session-forging
+endpoint. The
 editor and queue paths are measured in-process, doing the real work: duplicating an entry that
 actually exists on the site so the save carries real content, and running a real search-index job.
 Both are hard-deleted immediately, and orphans from an interrupted run are cleared at the start of
@@ -135,7 +142,7 @@ for three reasons:
 
 1. **It isn't one of the PHP workers being counted.** The built-in client runs inside PHP, and a
    pass started from the control panel runs in a queue job — which, with Craft's default queue
-   runner, is itself a request occupying a worker. For a few dozen sequential requests that is a
+   runner (or a `sync` queue connection), is itself a request occupying a worker. For a few dozen sequential requests that is a
    small distortion rather than a wrong answer, but a separate binary doesn't have it at all.
 2. **It can run from another machine.** Export a plan, run it anywhere, bring the results back.
    That is the honest place for a client to be.
@@ -147,29 +154,31 @@ passes the instrumentation header through untouched, so a response becomes a mea
 exactly the same code whichever client received it. The editor and queue probes stay in-process,
 because they aren't HTTP.
 
-`heat-load` is a single static binary, built from [`loadgen/`](loadgen/README.md); the protocol
-between it and Heat is [`loadgen/PROTOCOL.md`](loadgen/PROTOCOL.md).
+`heat-load` is a single static binary, built from the Heat 5 repository's
+[`loadgen/`](https://github.com/justinholtweb/craft-heat/blob/main/loadgen/README.md); the protocol
+between it and Heat is its [`PROTOCOL.md`](https://github.com/justinholtweb/craft-heat/blob/main/loadgen/PROTOCOL.md).
+Heat 5 and Heat 6 speak the same protocol to the same binary.
 
 ### Locally
 
 Put the binary where Heat will find it — `vendor/bin/heat-load`, anywhere on the `PATH`, or a path
-in `HEAT_LOAD_BINARY` or the **heat-load binary** setting — and the next pass uses it. The
+in `HEAT_LOAD_BINARY` or the **heat-load path** setting — and the next pass uses it. The
 **Load generator** setting decides what happens when it can't:
 
 | Setting | Behaviour |
 | --- | --- |
 | **Automatic** (default) | heat-load if it can be found and run, otherwise the built-in client. The run says which was used, and why. |
 | **heat-load only** | heat-load, or the pass fails with the reason. Nothing falls back quietly. |
-| **The built-in PHP client** | Guzzle, inside PHP, as before. |
+| **The built-in PHP client** | Laravel's HTTP client, inside PHP. |
 
-Heat spawns the binary with `proc_open()` and an argument array — no shell — and hands it the plan
+Heat spawns the binary with Laravel's `Process` and an argument array — no shell — and hands it the plan
 on stdin, never on the command line or in a temporary file, because the plan holds probe tokens and
 a throwaway password. A binary that runs past the pass's time budget plus thirty seconds is stopped.
 If `proc_open()` is disabled, **Automatic** uses the built-in client and says so.
 
 ```bash
-craft heat/measure --driver=binary        # insist on heat-load for this pass
-craft heat/measure --driver=php           # or on the built-in client
+php artisan heat:measure --driver=binary   # insist on heat-load for this pass
+php artisan heat:measure --driver=php      # or on the built-in client
 ```
 
 Which client measured the costs is shown on the overview, on every run, in the console and in the
@@ -178,18 +187,21 @@ MCP status tool.
 ### From another machine
 
 ```bash
-craft heat/measure/plan --out=plan.json --ttl=900    # on the server
-heat-load run --plan plan.json --out results.jsonl   # anywhere that can reach the site
-craft heat/measure/ingest results.jsonl --save       # back on the server
+php artisan heat:measure:plan --out=plan.json --ttl=900   # on the server
+heat-load run --plan plan.json --out results.jsonl        # anywhere that can reach the site
+php artisan heat:measure:ingest results.jsonl --save      # back on the server
 ```
 
 `plan` creates the throwaway account, signs tokens valid for `--ttl` seconds (at most an hour),
 writes the plan with mode `0600`, and prints the command to run. The file is a short-lived
 credential: copy it over SSH rather than a chat window, and delete it afterwards. `ingest` only
 accepts results for a plan this site issued and that hasn't expired, deletes the plan's account,
-runs the editor and queue probes here (Pro), and stores the costs exactly as `heat/measure` does —
-`--save` keeps the projection too. An account whose plan is never ingested is cleared as an orphan
-by the next pass after the plan expires.
+runs the editor and queue probes here (Pro), and stores the costs exactly as `heat:measure` does —
+`--save` keeps the projection too. The account expires with the plan, whether or not the results
+ever come back: after that it can't sign in, and it is deleted about a minute later by a queued job.
+If the queue can't delay jobs (the `sync` connection) or isn't running, Craft's garbage collection,
+Heat's hourly sweep on Laravel's scheduler (`php artisan schedule:run`) or the next pass deletes it
+instead, whichever comes first.
 
 ---
 
@@ -224,11 +236,12 @@ frequently the database. Heat models the pool the machine can actually run and s
   `/proc/cpuinfo` may have a quota of two, and a worker pool sized off the former gets throttled
   into the ground with every dashboard showing idle CPU.
 - **The database's connection limit, buffer pool and current usage**, on MySQL/MariaDB and Postgres.
-- **Craft's own configuration**, for the settings that change capacity before any hardware does:
-  `devMode` left on, template caching disabled, a per-machine cache that will not survive a second
-  web server, transforms generated in-request, and `runQueueAutomatically` — with which the queue is
-  not a background process at all but HTTP requests taking workers from the same pool as your
-  visitors.
+- **Craft's own configuration, and the Laravel application it runs in**, for the settings that change
+  capacity before any hardware does: debug mode (`APP_DEBUG`, or `devMode`) left on, template caching
+  disabled, a `file` cache store that will not survive a second web server, a `sync` queue connection
+  that runs every job inside the request that dispatched it, and `runQueueAutomatically` — with which
+  the queue is not a background process at all but HTTP requests taking workers from the same pool
+  as your visitors.
 
 Every value carries how it was obtained: read, inferred, or defaulted. Nothing inferred is ever
 presented as measured, because a confidently stated worker count that was really a guess is the
@@ -282,17 +295,19 @@ Run it over SSH on the production host and the answer is about production, which
 largest single source of wrong capacity numbers.
 
 ```bash
-craft heat/measure                        # measure what a request costs here
-craft heat/measure --save                 # …and keep the resulting projection
-craft heat/measure/forget                 # go back to estimates
-craft heat/capacity                       # project the default mix
-craft heat/capacity --mix=launch          # cold-cache launch day
-craft heat/capacity --workers=64 --cores=16
-craft heat/capacity --users=500,1000,2500 --save
-craft heat/capacity/machine               # what was read, and what was guessed
-craft heat/capacity/mixes                 # the available traffic mixes
-craft heat/capacity --json                # the projection as JSON, for scripts and heat-load validate
+php artisan heat:measure                        # measure what a request costs here
+php artisan heat:measure --save                 # …and keep the resulting projection
+php artisan heat:measure:forget                 # go back to estimates
+php artisan heat:capacity                       # project the default mix
+php artisan heat:capacity --mix=launch          # cold-cache launch day
+php artisan heat:capacity --workers=64 --cores=16
+php artisan heat:capacity --users=500,1000,2500 --save
+php artisan heat:capacity:machine               # what was read, and what was guessed
+php artisan heat:capacity:mixes                 # the available traffic mixes
+php artisan heat:capacity --json                # the projection as JSON, for scripts and heat-load validate
 ```
+
+The Craft 5 names still work through `php craft` (`php craft heat/capacity --json`).
 
 `--json` keeps every key it has always printed, so scripts reading it keep working, and adds the
 fields the MCP tools and GraphQL use (`mix`, `costsSource`, `measuredAt`, `client`, `ceiling`,
@@ -304,9 +319,8 @@ verdict is carried by colour alone.
 
 ## MCP
 
-On Craft 5.12.1 and later, Heat adds tools to Craft's MCP server, so an assistant connected to the
-site can ask what it can take. On earlier Craft nothing is registered, and the plugin still installs
-on 5.3+.
+Heat adds tools to Craft's MCP server (`php artisan craft:mcp:serve`, or over HTTP), so an assistant
+connected to the site can ask what it can take.
 
 | Tool | Permission | What it does |
 | --- | --- | --- |
@@ -319,7 +333,7 @@ on 5.3+.
 | `heat_measure` | Start a run | Queues a measurement pass. Never runs it inline, and refuses on production unless Heat's settings allow it |
 
 Every tool needs control panel access as well as the Heat permission, and checks both again when it
-runs. The names and output shapes are the same in Heat 6.
+runs. The names and output shapes are the same in Heat 5.
 
 ---
 
@@ -351,7 +365,7 @@ URLs, and cannot start a pass.
 
 ## Sidebar label and icon
 
-**Settings → Control panel** sets the sidebar label (up to 64 characters), an icon from Craft's
+Heat's settings, under **Control panel**, set the sidebar label (up to 64 characters), an icon from Craft's
 icon picker, or a pasted `<svg>`. A pasted SVG is sanitised every time it is drawn, and a value Heat
 can't draw falls back to the default rather than breaking the navigation. An override set in
 Craft's own **Settings → Control Panel Navigation** still wins.
@@ -374,8 +388,9 @@ haven't been verified yet.
 - **Runs** — a projection kept together with the machine and the assumptions it was taken against,
   and replayed from those rather than from today's. Capacity questions are never asked once; the
   interesting form is what changed.
-- **Settings** — machine overrides, so a laptop can project production, the limits a measurement
-  pass is allowed to push to, which client sends it, and the sidebar label and icon.
+- **Settings** — Craft's standard plugin settings screen: machine overrides, so a laptop can project
+  production (each shows what the probe found here), the limits a measurement pass is allowed to push
+  to, which client sends it, and the sidebar label and icon.
 
 ---
 
@@ -403,12 +418,13 @@ Planned for Pro: custom scenarios and workload mixes, scheduled projections, and
 
 ## Requirements
 
-Craft CMS 5.3+ and PHP 8.2+. No runtime dependencies. The MCP tools need Craft 5.12.1 or later;
-`heat-load` is optional, and the built-in client is used without it.
+Craft CMS 6.0.0-beta.1+ and PHP 8.5+. No runtime dependencies beyond Craft. `heat-load` is optional,
+and the built-in client is used without it. Measurement passes started from the control panel or MCP
+run on Laravel's queue, so something must be working it (`php artisan queue:work`).
 
 ## Installation
 
 ```bash
-composer require justinholtweb/craft-heat
-php craft plugin/install heat
+composer require "justinholtweb/craft-heat:^6.0@beta"
+php artisan craft:plugin:install heat
 ```

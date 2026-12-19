@@ -2,7 +2,7 @@
 
 ## Description: Run Heat's Pest suite
 ## Usage: test [flags] [args]
-## Example: "ddev test", "ddev test --filter CapacityModel"
+## Example: "ddev test", "ddev test --testsuite=Unit", "ddev test --filter=CapacityModel"
 
 if [ ! -f /var/www/html/vendor/bin/pest ]; then
   echo "Dependencies are not installed yet. Run 'ddev composer install' first."

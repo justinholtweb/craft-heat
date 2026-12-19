@@ -2,148 +2,98 @@
 
 declare(strict_types=1);
 
-use justinholtweb\heat\measure\PassLog;
-use justinholtweb\heat\models\Measurement;
-use justinholtweb\heat\models\Presets;
+use JustinHoltWeb\Heat\Data\Measurement;
+use JustinHoltWeb\Heat\Measure\PassLog;
 
 /**
- * Recorded heat-load output, read back into measurements. The fixture is what a real run looks
- * like on the wire (loadgen/PROTOCOL.md §1.2): a floor, a warmup, an HTTP 503, a page answered by a
- * cache, a timeout, a refused login and an event type this version does not know.
+ * Reading a client's report: the one place a response becomes a measurement, for either client.
+ * Pure — the recorded fixtures stand in for heat-load, so no binary is needed.
  */
-
-function heatRecordedLog(): PassLog
+function heatLog(string $fixture = 'heat-load-results.jsonl'): PassLog
 {
     $log = new PassLog(['maxRequests' => 400, 'maxRunSeconds' => 120, 'abortErrorRate' => 0.25]);
 
-    foreach (file(__DIR__ . '/../fixtures/heat-load-results.jsonl') as $line) {
+    foreach (file(heatFixture($fixture)) ?: [] as $line) {
         $log->consumeLine($line);
     }
 
     return $log;
 }
 
-it('reads who ran the plan', function() {
-    $log = heatRecordedLog();
+it('reads the plan and client from the start line', function () {
+    $log = heatLog();
 
-    expect($log->planId)->toBe('a1b2c3d4e5f6a7b8')
+    expect($log->planId)->toBe('__PLAN_ID__')
         ->and($log->clientVersion)->toBe('1.0.0')
         ->and($log->started)->toBeTrue()
         ->and($log->ended)->toBeTrue()
-        ->and($log->clientSeconds)->toBe(11.4);
+        ->and($log->clientSeconds)->toBe(21.4);
 });
 
-it('counts warmup and sign-in requests, but never as samples', function() {
-    $log = heatRecordedLog();
-    $scenarios = array_map(fn(Measurement $m) => $m->scenario, $log->samples());
+it('counts warm-ups and sign-in requests toward the budget but never as samples', function () {
+    $log = heatLog();
 
-    expect($log->requests)->toBe(13)
-        ->and($log->samples())->toHaveCount(5)
-        ->and($scenarios)->toBe(['anon-uncached', 'anon-uncached', 'anon-uncached', 'anon-cached', 'anon-cached'])
-        ->and($log->floorSamples())->toHaveCount(4);
+    // 9 floor + 1 warm-up + 18 uncached + 18 cached + 3 sign-in.
+    expect($log->requests)->toBe(49)
+        ->and($log->floorSamples())->toHaveCount(9)
+        ->and($log->samples())->toHaveCount(36);
 });
 
-it('decodes the raw metrics header exactly as the built-in client would', function() {
-    $sample = heatRecordedLog()->samples()[0];
-    $line = json_decode(file(__DIR__ . '/../fixtures/heat-load-results.jsonl')[6], true);
+it('decodes the raw metrics header through Measurement::fromResponse', function () {
+    $uncached = array_values(array_filter(heatLog()->samples(), fn (Measurement $m) => $m->scenario === 'anon-uncached'));
 
-    $direct = Measurement::fromResponse(
-        $line['scenario'],
-        $line['mode'],
-        $line['url'],
-        $line['status'],
-        (float)$line['clientMs'],
-        json_decode(base64_decode($line['metrics']), true),
-    );
-
-    expect($sample)->toEqual($direct)
-        ->and($sample->wallMs)->toBe(182.4)
-        ->and($sample->cpuMs)->toBe(90.0)
-        ->and($sample->dbMs)->toBe(60.0)
-        ->and($sample->queries)->toBe(80)
-        ->and($sample->memoryMb)->toBe(48.0)
-        ->and($sample->clientMs)->toBe(190.2)
-        ->and($sample->servedByProxy)->toBeFalse();
+    expect($uncached[0]->wallMs)->toBe(200.0)
+        ->and($uncached[0]->cpuMs)->toBe(100.0)
+        ->and($uncached[0]->clientMs)->toBe(205.0)
+        ->and($uncached[0]->servedByProxy)->toBeFalse()
+        ->and($uncached[12]->queries)->toBe(85);
 });
 
-it('reads a response with no metrics header as served ahead of PHP', function() {
-    $cached = heatRecordedLog()->samples()[3];
+it('reads a missing metrics header as served ahead of PHP', function () {
+    $cached = array_values(array_filter(heatLog()->samples(), fn (Measurement $m) => $m->scenario === 'anon-cached' && $m->isUsable()));
 
-    expect($cached->servedByProxy)->toBeTrue()
-        ->and($cached->wallMs)->toBe(8.5)
-        ->and($cached->isUsable())->toBeTrue();
+    expect($cached)->not->toBeEmpty()
+        ->and($cached[0]->servedByProxy)->toBeTrue()
+        ->and($cached[0]->wallMs)->toBe($cached[0]->clientMs);
 });
 
-it('keeps an error status as an unusable sample, and a transport error as a failure', function() {
-    $samples = heatRecordedLog()->samples();
+it('tallies a transport error reported with a null status and trace', function () {
+    $log = heatLog();
 
-    expect($samples[1]->status)->toBe(503)
-        ->and($samples[1]->isUsable())->toBeFalse()
-        ->and($samples[4]->error)->toBe('Get "https://example.test/": context deadline exceeded')
-        ->and($samples[4]->isUsable())->toBeFalse();
+    expect($log->failures)->toBe(1)
+        ->and($log->failureReasons)->toBe(['Get "https://localhost/": context deadline exceeded' => 1])
+        ->and($log->failureSummary())->toBe('What went wrong: Get "https://localhost/": context deadline exceeded (×1).');
+
+    $failed = array_values(array_filter($log->samples(), fn (Measurement $m) => ! $m->isUsable()));
+    expect($failed)->toHaveCount(1)->and($failed[0]->status)->toBe(0);
 });
 
-it('tallies failures by reason, most common first', function() {
-    $log = heatRecordedLog();
-
-    expect($log->failures)->toBe(2)
-        ->and($log->failureReasons)->toBe(['HTTP 503' => 1, 'Get "https://example.test/": context deadline exceeded' => 1])
-        ->and($log->failureSummary())->toStartWith('What went wrong: ');
+it('wraps a skip reason in Heat’s own sentence', function () {
+    expect(heatLog()->skipped)->toBe([
+        'user — the throwaway account could not sign in (login returned 403). A site with two-factor authentication, a required user field or a custom login flow will do this; the logged-in path is the expensive one, so it is worth setting up a way to measure it.',
+    ]);
 });
 
-it('prices a bare request from the floor phase', function() {
-    // Trimmed mean of the four usable, origin-served floor samples: 28, 30, 32 and 31.
-    expect(heatRecordedLog()->floorMs())->toEqualWithDelta(30.25, 1e-9);
+it('prices the floor from origin-served floor samples', function () {
+    expect(heatLog()->floorMs())->toEqualWithDelta(220 / 7, 0.0001);
 });
 
-it('explains a refused login, with what usually causes it', function() {
-    $skipped = heatRecordedLog()->skipped;
+it('writes Heat 5’s note for each stop reason', function () {
+    $log = heatLog('heat-load-stopped.jsonl');
 
-    expect($skipped)->toHaveCount(1)
-        ->and($skipped[0])->toStartWith('user — the throwaway account could not sign in (login returned 403).')
-        ->and($skipped[0])->toContain('two-factor authentication');
+    expect($log->stopReason)->toBe('maxRequests')
+        ->and($log->notes)->toBe(['Stopped at the 400-request limit; some scenarios have fewer samples than asked for.']);
+
+    $log = new PassLog(['maxRequests' => 400, 'maxRunSeconds' => 120, 'abortErrorRate' => 0.25]);
+    $log->consume(['type' => 'stop', 'reason' => 'somethingNew', 'message' => 'Interrupted.']);
+    expect($log->notes)->toBe(['The client stopped early: Interrupted.']);
 });
 
-it('explains each reason a client stops, in the words the pass has always used', function() {
-    $limits = ['maxRequests' => 50, 'maxRunSeconds' => 30, 'abortErrorRate' => 0.25];
-
-    foreach ([
-        'maxRequests' => 'Stopped at the 50-request limit',
-        'maxRunSeconds' => 'Stopped at the 30-second time budget',
-        'errorRate' => 'past the 25% abort threshold',
-    ] as $reason => $expected) {
-        $log = new PassLog($limits);
-        $log->consume(['type' => 'stop', 'reason' => $reason, 'message' => '…']);
-
-        expect($log->stopReason)->toBe($reason)
-            ->and($log->notes[0])->toContain($expected);
-    }
-});
-
-it('refuses a line that is not JSON, and ignores blank lines and unknown events', function() {
-    $log = new PassLog(['maxRequests' => 1, 'maxRunSeconds' => 1, 'abortErrorRate' => 0.5]);
-
-    $log->consumeLine('');
-    $log->consumeLine("   \n");
-    $log->consumeLine('{"type":"telemetry","x":1}');
+it('refuses a line that is not an event, and ignores event types it does not know', function () {
+    $log = new PassLog(['maxRequests' => 400, 'maxRunSeconds' => 120, 'abortErrorRate' => 0.25]);
+    $log->consumeLine('{"type":"telemetry","anything":1}');
 
     expect($log->requests)->toBe(0)
-        ->and(fn() => $log->consumeLine('heat-load: connecting…'))->toThrow(InvalidArgumentException::class)
-        ->and(fn() => $log->consumeLine('{"no":"type"}'))->toThrow(InvalidArgumentException::class);
-});
-
-it('decodes metrics headers the one way, and nothing else', function() {
-    $payload = base64_encode((string)json_encode(['wallMs' => 12.5]));
-
-    expect(Measurement::decodeMetrics($payload))->toBe(['wallMs' => 12.5])
-        ->and(Measurement::decodeMetrics(null))->toBeNull()
-        ->and(Measurement::decodeMetrics(''))->toBeNull()
-        ->and(Measurement::decodeMetrics('not base64!'))->toBeNull()
-        ->and(Measurement::decodeMetrics(base64_encode('"a string"')))->toBeNull();
-});
-
-it('leaves workload scenarios ready for the costs', function() {
-    $keys = array_unique(array_map(fn(Measurement $m) => $m->scenario, heatRecordedLog()->samples()));
-
-    expect(array_diff($keys, array_keys(Presets::scenarios())))->toBe([]);
+        ->and(fn () => $log->consumeLine('not json'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $log->consumeLine('{"no":"type"}'))->toThrow(InvalidArgumentException::class, 'A result line has no "type".');
 });

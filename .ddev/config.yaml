@@ -1,22 +1,23 @@
-name: craft-heat
+name: craft6-heat
 type: php
 docroot: ""
-php_version: "8.3"
+php_version: "8.5"
 webserver_type: nginx-fpm
 xdebug_enabled: false
 additional_hostnames: []
 additional_fqdns: []
-database:
-    type: mariadb
-    version: "10.11"
+omit_containers: [db]
 use_dns_when_possible: true
 composer_version: "2"
 corepack_enable: false
 
-# Heat is a plugin package, not a site — this DDEV project exists so the test suite runs against a
-# pinned PHP with none of the host's own configuration bleeding in.
+# Heat is a plugin package, not a site. This DDEV project exists so the test suite runs on a pinned
+# PHP with none of the host's own configuration bleeding in. The suite needs no database server: it
+# runs a real Craft 6 install with Heat on in-memory SQLite. (Named craft6-heat so it can run beside
+# the Craft 5 repo's own `craft-heat` project.)
 #
 #   ddev start
 #   ddev composer install
-#   ddev test
-#   ddev test --filter CapacityModel
+#   ddev test                 # Pest: unit + feature
+#   ddev test --filter=Ingest
+#   ddev analyse              # PHPStan (Larastan, level 6) and Pint

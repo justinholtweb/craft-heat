@@ -1,0 +1,18 @@
+{#
+    Where a queued measurement pass has got to.
+
+    A polite live region, so a screen reader announces "Measuring now" and then "Measured" as they
+    happen without interrupting anything, and sighted users see the same words in the same place.
+    heat.js polls `heat/measure/status` while a pass is queued or running and replaces the text;
+    without JavaScript the region still says what was true when the page loaded.
+
+    @var state array{state: string, message: string}
+#}
+<div class="heat-status" role="status" aria-live="polite" aria-atomic="true"
+     data-heat-status="{{ state.state }}"
+     data-heat-status-url="{{ cpUrl('heat/measure/status') }}"
+     data-heat-reload-label="{{ 'Show the new projection'|t('heat') }}">
+    {%- if state.state in ['queued', 'running', 'failed', 'finished'] and state.message -%}
+        {{ state.message }}
+    {%- endif -%}
+</div>

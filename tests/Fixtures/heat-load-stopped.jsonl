@@ -1,0 +1,6 @@
+{"type":"start","planId":"__PLAN_ID__","heatLoad":"1.0.0","startedAt":"2026-12-19T10:00:01Z"}
+{"type":"sample","scenario":"floor","mode":"timing","url":"https://localhost/actions/users/session-info","status":200,"clientMs":34,"metrics":"eyJtb2RlIjogInRpbWluZyIsICJ3YWxsTXMiOiAzMCwgImNwdU1zIjogMjYsICJkYk1zIjogMCwgInF1ZXJpZXMiOiAwLCAibWVtb3J5TWIiOiAxOH0=","warmup":false,"error":null,"trace":{"dnsMs":0.4,"connectMs":1.2,"tlsMs":8.1,"ttfbMs":30.0,"reused":true}}
+{"type":"sample","scenario":"floor","mode":"timing","url":"https://localhost/actions/users/session-info","status":200,"clientMs":35,"metrics":"eyJtb2RlIjogInRpbWluZyIsICJ3YWxsTXMiOiAzMSwgImNwdU1zIjogMjcsICJkYk1zIjogMCwgInF1ZXJpZXMiOiAwLCAibWVtb3J5TWIiOiAxOH0=","warmup":false,"error":null,"trace":{"dnsMs":0.4,"connectMs":1.2,"tlsMs":8.1,"ttfbMs":30.0,"reused":true}}
+{"type":"sample","scenario":"floor","mode":"timing","url":"https://localhost/actions/users/session-info","status":200,"clientMs":33,"metrics":"eyJtb2RlIjogInRpbWluZyIsICJ3YWxsTXMiOiAyOSwgImNwdU1zIjogMjUsICJkYk1zIjogMCwgInF1ZXJpZXMiOiAwLCAibWVtb3J5TWIiOiAxOH0=","warmup":false,"error":null,"trace":{"dnsMs":0.4,"connectMs":1.2,"tlsMs":8.1,"ttfbMs":30.0,"reused":true}}
+{"type":"stop","reason":"maxRequests","message":"Stopped after 3 requests."}
+{"type":"end","requests":3,"failures":0,"failureReasons":{},"durationSeconds":0.4}

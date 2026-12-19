@@ -1,0 +1,31 @@
+{% import 'heat/_partials/format' as fmt %}
+
+<div class="heat-screen">
+    <p class="heat-quiet">
+        {{ 'Taken {date} on {environment}, projecting the {mix} mix.'|t('heat', {
+            date: run.dateCreated ? run.dateCreated|datetime('short') : '—',
+            environment: run.environment,
+            mix: (mixes[run.mix] ?? run.mix)|t('heat'),
+        }) }}
+        {% if run.client %}
+            {{ 'Costs measured {when}, sent by {client}.'|t('heat', {
+                when: run.measuredAt ? run.measuredAt|datetime('short') : 'at some point'|t('heat'),
+                client: run.client,
+            }) }}
+        {% endif %}
+    </p>
+
+    {% if projection is null %}
+        {{ fmt.note('critical', 'This run’s stored detail could not be read, so only its headline numbers survive. They are in the runs list.'|t('heat')) }}
+    {% else %}
+        <div class="heat-note">
+            <p>{{ 'Replayed against the machine and the costs this run was taken with, not today’s — which is the point of keeping it.'|t('heat') }}</p>
+        </div>
+
+        {% for finding in run.findings %}
+            {{ fmt.note(finding.level ?? 'notice', finding.message ?? '') }}
+        {% endfor %}
+
+        {% include 'heat/_partials/projection' with { projection: projection } only %}
+    {% endif %}
+</div>

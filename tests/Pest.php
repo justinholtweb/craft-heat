@@ -2,20 +2,27 @@
 
 declare(strict_types=1);
 
-use justinholtweb\heat\models\Resources;
-use justinholtweb\heat\models\ScenarioCost;
-use justinholtweb\heat\models\Workload;
+use JustinHoltWeb\Heat\Data\Resources;
+use JustinHoltWeb\Heat\Data\ScenarioCost;
+use JustinHoltWeb\Heat\Data\Workload;
+use JustinHoltWeb\Heat\Tests\TestCase;
 
 /*
  |--------------------------------------------------------------------------
  | Suites
  |--------------------------------------------------------------------------
  |
- | Unit — plain PHP, no Craft application.
+ | Unit — plain PHP, no Craft application. The capacity model, the Erlang-C solver, the workload
+ | arithmetic and the cost models are plain PHP over plain numbers by design, ported from Heat 5
+ | unchanged, and their tests prove the numbers did not move.
+ |
+ | Feature — a real Craft 6 install with Heat installed, on in-memory SQLite
+ | (CraftCms\Cms\Plugin\Testing\PluginTestCase), so nothing touches a shared database.
  |
  */
 
 uses()->group('unit')->in('Unit');
+uses(TestCase::class)->group('feature')->in('Feature');
 
 /*
  |--------------------------------------------------------------------------
@@ -28,7 +35,7 @@ uses()->group('unit')->in('Unit');
  */
 
 /**
- * @param array<string, mixed> $overrides
+ * @param  array<string, mixed>  $overrides
  */
 function heatResources(array $overrides = []): Resources
 {
@@ -55,6 +62,8 @@ function heatResources(array $overrides = []): Resources
 
 /**
  * A one-scenario workload, for tests that care about the arithmetic rather than the mix.
+ *
+ * @param  array<string, mixed>  $overrides
  */
 function heatCost(array $overrides = []): ScenarioCost
 {
@@ -74,7 +83,7 @@ function heatCost(array $overrides = []): ScenarioCost
 }
 
 /**
- * @param list<array{cost: ScenarioCost, weight: float}>|null $entries
+ * @param  list<array{cost: ScenarioCost, weight: float}>|null  $entries
  */
 function heatWorkload(?array $entries = null, float $thinkTime = 10.0): Workload
 {
@@ -83,4 +92,10 @@ function heatWorkload(?array $entries = null, float $thinkTime = 10.0): Workload
         entries: $entries ?? [['cost' => heatCost(), 'weight' => 1.0]],
         thinkTimeSeconds: $thinkTime,
     );
+}
+
+/** A recorded fixture's absolute path. */
+function heatFixture(string $name): string
+{
+    return __DIR__.'/Fixtures/'.$name;
 }

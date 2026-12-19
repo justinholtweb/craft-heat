@@ -2,7 +2,7 @@
     "name": "justinholtweb/craft-heat",
     "description": "Find out how hot your Craft site can run before it melts — measures what a page really costs, then predicts what happens at 500, 5,000 and 50,000 visitors.",
     "type": "craft-plugin",
-    "version": "5.1.0",
+    "version": "6.0.0-beta.1",
     "keywords": [
         "craft",
         "cms",
@@ -16,14 +16,12 @@
         "simulation",
         "stress test",
         "benchmark",
-        "load generator",
-        "heat-load",
+        "laravel",
         "mcp",
-        "graphql",
-        "accessibility"
+        "graphql"
     ],
     "license": "proprietary",
-    "minimum-stability": "dev",
+    "minimum-stability": "beta",
     "prefer-stable": true,
     "authors": [
         {
@@ -32,52 +30,60 @@
         }
     ],
     "support": {
-        "docs": "https://github.com/justinholtweb/craft-heat/blob/main/README.md",
+        "docs": "https://github.com/justinholtweb/craft-heat/blob/6.0.0/README.md",
         "source": "https://github.com/justinholtweb/craft-heat",
         "issues": "https://github.com/justinholtweb/craft-heat/issues"
     },
     "require": {
-        "php": "^8.2",
+        "php": "^8.5",
         "ext-json": "*",
-        "craftcms/cms": "^5.3.0"
+        "craftcms/cms": "^6.0.0-beta.1"
     },
     "require-dev": {
-        "craftcms/ecs": "dev-main",
-        "craftcms/phpstan": "dev-main",
-        "pestphp/pest": "^3.5",
-        "phpstan/phpstan": "^1.12 || ^2.2"
+        "larastan/larastan": "^3.13",
+        "laravel/pint": "^1.22",
+        "orchestra/testbench": "^11.0",
+        "pestphp/pest": "^5.0",
+        "pestphp/pest-plugin-laravel": "^5.0",
+        "phpstan/phpstan": "^2.1"
+    },
+    "suggest": {
+        "ext-pcntl": "Lets the measurement pass stop a heat-load process cleanly at its hard timeout. Without it the process is still stopped, just less gracefully."
     },
     "autoload": {
         "psr-4": {
-            "justinholtweb\\heat\\": "src/"
+            "JustinHoltWeb\\Heat\\": "src/"
         }
     },
     "autoload-dev": {
         "psr-4": {
-            "justinholtweb\\heat\\tests\\": "tests/"
+            "JustinHoltWeb\\Heat\\Tests\\": "tests/",
+            "CraftCms\\Cms\\Database\\": "vendor/craftcms/cms/database/"
         }
     },
     "scripts": {
         "test": "pest",
-        "check-cs": "ecs check --ansi",
-        "fix-cs": "ecs check --fix --ansi",
-        "phpstan": "phpstan --memory-limit=1G"
+        "phpstan": "phpstan analyse --memory-limit=1G",
+        "check-cs": "pint --test",
+        "fix-cs": "pint"
     },
     "config": {
         "allow-plugins": {
-            "yiisoft/yii2-composer": true,
             "craftcms/plugin-installer": true,
-            "craftcms/generator": true,
             "pestphp/pest-plugin": true
-        }
+        },
+        "platform": {
+            "php": "8.5"
+        },
+        "sort-packages": true
     },
     "extra": {
         "name": "Heat",
         "handle": "heat",
         "developer": "Justin Holt",
         "developerUrl": "https://justinholt.com",
-        "documentationUrl": "https://github.com/justinholtweb/craft-heat/blob/main/README.md",
-        "changelogUrl": "https://raw.githubusercontent.com/justinholtweb/craft-heat/main/CHANGELOG.md",
-        "class": "justinholtweb\\heat\\Plugin"
+        "documentationUrl": "https://github.com/justinholtweb/craft-heat/blob/6.0.0/README.md",
+        "changelogUrl": "https://raw.githubusercontent.com/justinholtweb/craft-heat/6.0.0/CHANGELOG.md",
+        "class": "JustinHoltWeb\\Heat\\Plugin"
     }
 }
