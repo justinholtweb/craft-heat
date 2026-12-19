@@ -8,6 +8,7 @@ use craft\helpers\Json;
 use justinholtweb\heat\capacity\Projection;
 use justinholtweb\heat\capacity\ProjectionRow;
 use justinholtweb\heat\capacity\Verdict;
+use justinholtweb\heat\helpers\Presenter;
 use justinholtweb\heat\models\Presets;
 use justinholtweb\heat\Plugin;
 use yii\console\ExitCode;
@@ -56,6 +57,16 @@ class CapacityController extends Controller
         ]);
     }
 
+    public function beforeAction($action): bool
+    {
+        // https://no-color.org — every verdict is a word as well as a colour, so nothing is lost.
+        if (getenv('NO_COLOR') !== false && getenv('NO_COLOR') !== '') {
+            $this->color = false;
+        }
+
+        return parent::beforeAction($action);
+    }
+
     /**
      * Projects how the site behaves as the number of simultaneous visitors grows.
      */
@@ -63,25 +74,31 @@ class CapacityController extends Controller
     {
         $plugin = Plugin::getInstance();
 
-        $resources = $plugin->machine->resources()->withOverrides(array_filter([
-            'phpWorkers' => $this->workers,
-            'cpuCores' => $this->cores,
-            'availableMemoryMb' => $this->memory,
-            'dbMaxConnections' => $this->connections,
-        ], static fn($value): bool => $value !== null && $value > 0));
-
         $mix = $this->mix ?? $plugin->getSettings()->defaultMix;
-        $workload = $plugin->capacity->workload($mix);
 
-        if ($this->think !== null && $this->think >= 0) {
-            $workload = $workload->withThinkTime($this->think);
-        }
-
-        $model = new \justinholtweb\heat\capacity\CapacityModel($resources, $workload);
-        $projection = $model->project($this->ladder());
+        $projection = $plugin->capacity->projectFor(
+            $mix,
+            $this->ladder(),
+            $this->think,
+            array_filter([
+                'phpWorkers' => $this->workers,
+                'cpuCores' => $this->cores,
+                'availableMemoryMb' => $this->memory,
+                'dbMaxConnections' => $this->connections,
+            ], static fn($value): bool => $value !== null && $value > 0),
+        );
+        $workload = $projection->workload;
 
         if ($this->json) {
-            $this->stdout(Json::encode($projection->toArray(), JSON_PRETTY_PRINT) . PHP_EOL);
+            $provenance = $plugin->costs->provenance();
+
+            $this->stdout(Json::encode(Presenter::capacityJson(
+                $projection,
+                $plugin->capacity->mixOrDefault($mix),
+                $provenance['measuredAt'],
+                $provenance['client'],
+                $plugin->capacity->contextWarnings(),
+            ), JSON_PRETTY_PRINT) . PHP_EOL);
         } else {
             $this->renderProjection($projection);
         }

@@ -3,6 +3,8 @@
 
 {% do view.registerAssetBundle('justinholtweb\\heat\\web\\assets\\heat\\HeatAsset') %}
 
+{% set rps = tag('abbr', { text: 'rps'|t('heat'), title: 'requests per second'|t('heat') }) %}
+
 {% block content %}
     {% if runs is empty %}
         <div class="zilch">
@@ -12,37 +14,42 @@
         </div>
     {% else %}
         <table class="heat-table">
+            <caption class="heat-visually-hidden">{{ 'Kept projections, newest first'|t('heat') }}</caption>
             <thead>
                 <tr>
-                    <th>{{ 'Run'|t('heat') }}</th>
-                    <th>{{ 'Taken'|t('heat') }}</th>
-                    <th>{{ 'Environment'|t('heat') }}</th>
-                    <th>{{ 'Ceiling'|t('heat') }}</th>
-                    <th>{{ 'Comfortable'|t('heat') }}</th>
-                    <th>{{ 'Falls over'|t('heat') }}</th>
-                    <th>{{ 'First wall'|t('heat') }}</th>
-                    <th></th>
+                    <th scope="col">{{ 'Run'|t('heat') }}</th>
+                    <th scope="col">{{ 'Taken'|t('heat') }}</th>
+                    <th scope="col">{{ 'Environment'|t('heat') }}</th>
+                    <th scope="col">{{ 'Ceiling'|t('heat') }}</th>
+                    <th scope="col">{{ 'Comfortable'|t('heat') }}</th>
+                    <th scope="col">{{ 'Falls over'|t('heat') }}</th>
+                    <th scope="col" class="heat-cell--text">{{ 'First wall'|t('heat') }}</th>
+                    <th scope="col"><span class="heat-visually-hidden">{{ 'Actions'|t('heat') }}</span></th>
                 </tr>
             </thead>
             <tbody>
                 {% for run in runs %}
+                    {% set name = run.label ?: 'Run #{id}'|t('heat', { id: run.id }) %}
                     <tr>
-                        <td style="text-align: left;">
-                            <a href="{{ cpUrl('heat/runs/' ~ run.id) }}">{{ run.label ?: 'Run #' ~ run.id }}</a>
+                        <th scope="row">
+                            <a href="{{ cpUrl('heat/runs/' ~ run.id) }}">{{ name }}</a>
                             {% if not run.measured %}<span class="heat-estimated">{{ 'estimated'|t('heat') }}</span>{% endif %}
-                        </td>
+                        </th>
                         <td>{{ run.dateCreated ? run.dateCreated|datetime('short') : '—' }}</td>
                         <td>{{ run.environment }}</td>
-                        <td>{{ fmt.rate(run.maxThroughput) }} {{ 'rps'|t('heat') }}</td>
+                        <td>{{ fmt.rate(run.maxThroughput) }} {{ rps }}</td>
                         <td>{{ fmt.count(run.comfortableUsers) }}</td>
                         <td>{{ fmt.count(run.breakingUsers) }}</td>
-                        <td style="text-align: left;">{{ run.bottleneck }}</td>
+                        <td class="heat-cell--text">{{ run.bottleneck }}</td>
                         <td>
                             <form method="post" accept-charset="UTF-8">
                                 {{ csrfInput() }}
                                 {{ actionInput('heat/runs/delete') }}
                                 {{ hiddenInput('runId', run.id) }}
-                                <button type="submit" class="btn small">{{ 'Delete'|t('heat') }}</button>
+                                <button type="submit" class="btn small">
+                                    {{- 'Delete'|t('heat') -}}
+                                    <span class="heat-visually-hidden"> {{ name }}</span>
+                                </button>
                             </form>
                         </td>
                     </tr>

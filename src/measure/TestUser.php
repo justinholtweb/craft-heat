@@ -94,8 +94,11 @@ final class TestUser
      * Called at the start of every run rather than only on failure: the process can be killed
      * between creating the account and reaching the `finally`, and an accumulating pile of probe
      * users is exactly the kind of mess that makes people distrust a tool.
+     *
+     * @param list<string> $except Usernames to leave alone: accounts belonging to a plan that is
+     *        still out being run on another machine, which are not orphans yet.
      */
-    public static function purgeOrphans(): int
+    public static function purgeOrphans(array $except = []): int
     {
         $orphans = User::find()
             ->username(self::PREFIX . '*')
@@ -105,6 +108,10 @@ final class TestUser
         $removed = 0;
 
         foreach ($orphans as $orphan) {
+            if (in_array($orphan->username, $except, true)) {
+                continue;
+            }
+
             try {
                 Craft::$app->getElements()->deleteElement($orphan, true);
                 $removed++;
@@ -114,5 +121,32 @@ final class TestUser
         }
 
         return $removed;
+    }
+
+    /**
+     * Removes the throwaway account a remote plan was issued with, once its results are back.
+     *
+     * Only ever touches an account carrying the probe prefix, whatever it is handed: the name comes
+     * out of a cache entry, and a cache is not somewhere a delete should trust blindly.
+     */
+    public static function destroyByUsername(string $username): bool
+    {
+        if (!str_starts_with($username, self::PREFIX)) {
+            return false;
+        }
+
+        $user = User::find()->username($username)->status(null)->one();
+
+        if (!$user instanceof User) {
+            return false;
+        }
+
+        try {
+            return Craft::$app->getElements()->deleteElement($user, true);
+        } catch (Throwable $e) {
+            Craft::warning('Could not remove the throwaway account ' . $username . ': ' . $e->getMessage(), 'heat');
+
+            return false;
+        }
     }
 }

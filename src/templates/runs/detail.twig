@@ -1,4 +1,5 @@
 {% extends '_layouts/cp' %}
+{% import 'heat/_partials/format.twig' as fmt %}
 
 {% do view.registerAssetBundle('justinholtweb\\heat\\web\\assets\\heat\\HeatAsset') %}
 
@@ -9,10 +10,17 @@
             environment: run.environment,
             mix: mixes[run.mix] ?? run.mix,
         }) }}
+        {% if run.client %}
+            {{ 'Its costs were measured {when} by {client}.'|t('heat', {
+                when: run.measuredAt ? run.measuredAt|datetime('short') : 'at some point'|t('heat'),
+                client: run.client == 'php' ? 'the built-in PHP client'|t('heat') : run.client,
+            }) }}
+        {% endif %}
     </p>
 
     {% if projection is null %}
         <div class="heat-note heat-note--critical">
+            {{ fmt.level('critical') }}
             {{ 'This run’s stored detail could not be read, so only its headline numbers survive. They are in the runs list.'|t('heat') }}
         </div>
     {% else %}
@@ -21,7 +29,10 @@
         </div>
 
         {% for finding in run.findings %}
-            <div class="heat-note heat-note--{{ finding.level }}">{{ finding.message }}</div>
+            <div class="heat-note heat-note--{{ finding.level }}">
+                {{ fmt.level(finding.level) }}
+                {{ finding.message }}
+            </div>
         {% endfor %}
 
         {% include 'heat/_partials/projection.twig' with { projection: projection } only %}

@@ -35,7 +35,10 @@ class Costs extends Component
         foreach ($run->costs as $key => $cost) {
             $record = CostRecord::findOne(['scenario' => $key]) ?? new CostRecord(['scenario' => $key]);
             $record->environment = $environment;
-            $record->payload = Json::encode($cost->toArray());
+            // The client rides along in the payload rather than in a column of its own: it is a
+            // fact about the pass, not about the scenario, and the table is shared unchanged with
+            // Heat 6 so an upgrade carries the costs across.
+            $record->payload = Json::encode($cost->toArray() + ['client' => $run->client]);
             $record->spread = Json::encode($run->spreads[$key] ?? []);
             $record->save(false);
         }
@@ -73,7 +76,10 @@ class Costs extends Component
     /**
      * When and where the stored costs were measured.
      *
-     * @return array{measuredAt: \DateTimeInterface|null, environments: list<string>, scenarios: int}
+     * `client` is whoever sent the newest pass's requests — `heat-load 1.0.0` or `php` — or null
+     * for costs stored before Heat recorded it.
+     *
+     * @return array{measuredAt: \DateTimeInterface|null, environments: list<string>, scenarios: int, client: string|null}
      */
     public function provenance(): array
     {
@@ -81,6 +87,7 @@ class Costs extends Component
         $records = CostRecord::find()->all();
 
         $latest = null;
+        $client = null;
         $environments = [];
 
         foreach ($records as $record) {
@@ -88,6 +95,7 @@ class Costs extends Component
 
             if ($when !== null && ($latest === null || $when > $latest)) {
                 $latest = $when;
+                $client = $this->clientOf($record);
             }
 
             $environments[] = (string)$record->environment;
@@ -97,6 +105,7 @@ class Costs extends Component
             'measuredAt' => $latest,
             'environments' => array_values(array_unique($environments)),
             'scenarios' => count($records),
+            'client' => $client,
         ];
     }
 
@@ -117,5 +126,16 @@ class Costs extends Component
     public function clear(): int
     {
         return CostRecord::deleteAll();
+    }
+
+    private function clientOf(CostRecord $record): ?string
+    {
+        try {
+            $data = $record->payload !== null ? (array)Json::decode($record->payload) : [];
+        } catch (Throwable) {
+            return null;
+        }
+
+        return isset($data['client']) && is_string($data['client']) && $data['client'] !== '' ? $data['client'] : null;
     }
 }

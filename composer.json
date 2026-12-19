@@ -2,7 +2,7 @@
     "name": "justinholtweb/craft-heat",
     "description": "Find out how hot your Craft site can run before it melts — measures what a page really costs, then predicts what happens at 500, 5,000 and 50,000 visitors.",
     "type": "craft-plugin",
-    "version": "5.0.0",
+    "version": "5.1.0",
     "keywords": [
         "craft",
         "cms",
@@ -15,7 +15,12 @@
         "scalability",
         "simulation",
         "stress test",
-        "benchmark"
+        "benchmark",
+        "load generator",
+        "heat-load",
+        "mcp",
+        "graphql",
+        "accessibility"
     ],
     "license": "proprietary",
     "minimum-stability": "dev",
@@ -39,7 +44,8 @@
     "require-dev": {
         "craftcms/ecs": "dev-main",
         "craftcms/phpstan": "dev-main",
-        "pestphp/pest": "^3.5"
+        "pestphp/pest": "^3.5",
+        "phpstan/phpstan": "^1.12 || ^2.2"
     },
     "autoload": {
         "psr-4": {

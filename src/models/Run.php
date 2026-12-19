@@ -21,6 +21,8 @@ final class Run
      * @param array<string, mixed> $projection The full projection, as stored.
      * @param array<string, mixed> $machine The probe report at the time.
      * @param list<array{level: string, message: string}> $findings
+     * @param string|null $client Who sent the measured costs' requests, if they were measured.
+     * @param DateTimeInterface|null $measuredAt When those costs were measured.
      */
     public function __construct(
         public readonly ?int $id,
@@ -36,6 +38,8 @@ final class Run
         public readonly array $machine = [],
         public readonly array $findings = [],
         public readonly ?DateTimeInterface $dateCreated = null,
+        public readonly ?string $client = null,
+        public readonly ?DateTimeInterface $measuredAt = null,
     ) {
     }
 
@@ -50,6 +54,8 @@ final class Run
         string $environment,
         array $machine = [],
         array $findings = [],
+        ?string $client = null,
+        ?DateTimeInterface $measuredAt = null,
     ): self {
         $bottleneck = $projection->bottleneck();
 
@@ -66,6 +72,8 @@ final class Run
             projection: $projection->toArray(),
             machine: $machine,
             findings: $findings,
+            client: $client,
+            measuredAt: $measuredAt,
         );
     }
 
@@ -76,6 +84,10 @@ final class Run
             'projection' => $this->projection,
             'machine' => $this->machine,
             'findings' => $this->findings,
+            'measurement' => [
+                'client' => $this->client,
+                'measuredAt' => $this->measuredAt?->format(DateTimeInterface::ATOM),
+            ],
         ];
     }
 }

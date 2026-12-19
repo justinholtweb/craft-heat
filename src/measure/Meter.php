@@ -3,7 +3,6 @@
 namespace justinholtweb\heat\measure;
 
 use Craft;
-use yii\log\Logger;
 
 /**
  * A stopwatch that can tell working apart from waiting.
@@ -118,13 +117,7 @@ final class Meter
      */
     private function timings(): array
     {
-        $logger = Craft::getLogger();
-
-        if (!$logger instanceof Logger) {
-            return [];
-        }
-
-        return array_values($logger->getProfiling(['yii\db\Command::query', 'yii\db\Command::execute']));
+        return array_values(Craft::getLogger()->getProfiling(['yii\db\Command::query', 'yii\db\Command::execute']));
     }
 
     /**

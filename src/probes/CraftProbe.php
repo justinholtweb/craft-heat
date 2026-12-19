@@ -53,7 +53,7 @@ final class CraftProbe
             'templateCaching' => (bool)$general->enableTemplateCaching,
             'allowAdminChanges' => (bool)$general->allowAdminChanges,
             'runQueueAutomatically' => (bool)$general->runQueueAutomatically,
-            'generateTransformsBeforePageLoad' => (bool)($general->generateTransformsBeforePageLoad ?? false),
+            'generateTransformsBeforePageLoad' => $general->generateTransformsBeforePageLoad,
             'maxRevisions' => $general->maxRevisions,
             'cacheClass' => $cacheClass,
             'cacheIsShared' => $this->isSharedCache($cacheClass),
@@ -70,7 +70,10 @@ final class CraftProbe
     /**
      * The findings worth reading, as plain sentences.
      *
-     * @return list<array{level: string, message: string}>
+     * Each carries the `key` of the setting it is about, so a consumer listing the settings can say
+     * which of them raised a concern without matching on prose.
+     *
+     * @return list<array{key: string, level: string, message: string}>
      */
     public function findings(): array
     {
@@ -79,6 +82,7 @@ final class CraftProbe
 
         if ($data['devMode'] === true) {
             $findings[] = [
+                'key' => 'devMode',
                 'level' => 'critical',
                 'message' => 'devMode is on. Every measurement taken here describes a site that is logging every query, recompiling templates and rendering a debug toolbar — several times slower than the same site in production, and not worth planning capacity against. Turn it off, then measure.',
             ];
@@ -86,6 +90,7 @@ final class CraftProbe
 
         if ($data['templateCaching'] === false) {
             $findings[] = [
+                'key' => 'templateCaching',
                 'level' => 'warning',
                 'message' => 'enableTemplateCaching is off, so every `{% cache %}` tag in the site is doing nothing. Any capacity those tags were buying you has already been given back.',
             ];
@@ -93,6 +98,7 @@ final class CraftProbe
 
         if ($data['runQueueAutomatically'] === true) {
             $findings[] = [
+                'key' => 'runQueueAutomatically',
                 'level' => 'warning',
                 'message' => 'The queue runs over HTTP (runQueueAutomatically is on), so every job takes a PHP worker from the same pool as your visitors. Under load this is a queue and a traffic spike competing for one resource. A real queue runner — a daemon, systemd or supervisor — takes the work off the web tier entirely.',
             ];
@@ -100,6 +106,7 @@ final class CraftProbe
 
         if ($data['cacheIsShared'] === false) {
             $findings[] = [
+                'key' => 'cacheIsShared',
                 'level' => 'notice',
                 'message' => sprintf(
                     'Craft is caching to %s, which is per-machine. It works, and it stops working the moment there is a second web server — each one then keeps its own copy, and the horizontal scaling that was going to solve the capacity problem quietly introduces a consistency one. Redis or Memcached first, then scale.',
@@ -110,6 +117,7 @@ final class CraftProbe
 
         if ($data['staticCachePlugin'] === null) {
             $findings[] = [
+                'key' => 'staticCachePlugin',
                 'level' => 'notice',
                 'message' => 'Nothing is serving pages ahead of PHP. A static or reverse-proxy cache is the only change that multiplies capacity rather than adding to it, because a cached hit costs no worker, no connection and no query.',
             ];
@@ -117,6 +125,7 @@ final class CraftProbe
 
         if ($data['generateTransformsBeforePageLoad'] === false) {
             $findings[] = [
+                'key' => 'generateTransformsBeforePageLoad',
                 'level' => 'notice',
                 'message' => 'Image transforms are generated on demand, so the first visitor to an untransformed image pays for it while holding a worker. On a launch — exactly when the cache is cold and the traffic is highest — that cost lands on every image at once.',
             ];

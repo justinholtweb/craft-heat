@@ -25,6 +25,7 @@ class SettingsController extends Controller
             'mixes' => Presets::mixes(),
             'machine' => $plugin->machine->report(),
             'resources' => $plugin->machine->resources(),
+            'binary' => $plugin->measure->locateBinary(),
         ]);
     }
 
@@ -37,7 +38,16 @@ class SettingsController extends Controller
 
         /** @var Settings $settings */
         $settings = $plugin->getSettings();
-        $settings->setAttributes($this->request->getBodyParam('settings', []), false);
+        $params = (array)$this->request->getBodyParam('settings', []);
+        $settings->setAttributes($params, false);
+
+        // Blank means "use Heat's own" or "look for it", stored as null.
+        foreach (['navLabel', 'navIcon', 'navIconSvg', 'loadGeneratorPath'] as $attribute) {
+            if (array_key_exists($attribute, $params)) {
+                $value = trim((string)$params[$attribute]);
+                $settings->$attribute = $value !== '' ? $value : null;
+            }
+        }
 
         if (!Craft::$app->getPlugins()->savePluginSettings($plugin, $settings->getAttributes())) {
             $this->setFailFlash(Craft::t('heat', 'Couldn’t save settings.'));

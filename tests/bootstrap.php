@@ -22,5 +22,9 @@ require_once __DIR__ . '/../vendor/autoload.php';
 // their validators need it.
 require_once __DIR__ . '/../vendor/yiisoft/yii2/Yii.php';
 
+// The same for `Craft`, which is not in Composer's class map either. With no application, its
+// `t()` falls back to Yii's placeholder substitution, which is all a validation message needs.
+require_once __DIR__ . '/../vendor/craftcms/cms/src/Craft.php';
+
 ini_set('date.timezone', 'UTC');
 date_default_timezone_set('UTC');

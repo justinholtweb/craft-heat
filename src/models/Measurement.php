@@ -104,6 +104,27 @@ final class Measurement
         );
     }
 
+    /**
+     * Decodes the raw `X-Heat-Metrics` header value: base64 of a JSON object.
+     *
+     * The one place the header is read, whichever client received it. `heat-load` passes the value
+     * through untouched for exactly this reason — a second decoder in another language would be a
+     * second chance to disagree about what a request cost.
+     *
+     * @return array<string, mixed>|null Null when the header is absent or unreadable, which
+     *         {@see fromResponse()} reads as "nothing on the origin ran".
+     */
+    public static function decodeMetrics(?string $header): ?array
+    {
+        if ($header === null || $header === '') {
+            return null;
+        }
+
+        $decoded = json_decode((string)base64_decode($header, true), true);
+
+        return is_array($decoded) ? $decoded : null;
+    }
+
     public static function failed(string $scenario, string $mode, string $url, string $error, int $status = 0): self
     {
         return new self(

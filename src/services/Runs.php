@@ -6,9 +6,12 @@ use Craft;
 use craft\base\Component;
 use craft\helpers\DateTimeHelper;
 use craft\helpers\Json;
+use justinholtweb\heat\capacity\CapacityModel;
 use justinholtweb\heat\capacity\Projection;
+use justinholtweb\heat\models\Resources;
 use justinholtweb\heat\models\Run;
 use justinholtweb\heat\models\Settings;
+use justinholtweb\heat\models\Workload;
 use justinholtweb\heat\Plugin;
 use justinholtweb\heat\records\RunRecord;
 use Throwable;
@@ -53,6 +56,11 @@ class Runs extends Component
      */
     public function record(Projection $projection, string $label, string $mix, array $machine = [], array $findings = []): Run
     {
+        // Which client measured the costs, and when, travel with the run: a projection replayed in
+        // six months is easier to argue with when it says who took the numbers it rests on.
+        $provenance = Plugin::getInstance()->costs->provenance();
+        $measured = $provenance['scenarios'] > 0;
+
         return $this->save(Run::fromProjection(
             projection: $projection,
             label: $label,
@@ -60,7 +68,65 @@ class Runs extends Component
             environment: Craft::$app->env ?: 'unknown',
             machine: $machine,
             findings: $findings,
+            client: $measured ? $provenance['client'] : null,
+            measuredAt: $measured ? $provenance['measuredAt'] : null,
         ));
+    }
+
+    /**
+     * How many runs are stored.
+     */
+    public function total(): int
+    {
+        return (int)RunRecord::find()->count();
+    }
+
+    /**
+     * A page of runs, newest first.
+     *
+     * @return list<Run>
+     */
+    public function page(int $limit, int $offset = 0): array
+    {
+        $records = RunRecord::find()
+            ->orderBy(['dateCreated' => SORT_DESC, 'id' => SORT_DESC])
+            ->limit(max(1, $limit))
+            ->offset(max(0, $offset))
+            ->all();
+
+        return array_map(fn(RunRecord $record): Run => $this->toModel($record), $records);
+    }
+
+    /**
+     * Rebuilds a stored run's projection from the inputs it was made with.
+     *
+     * Built directly rather than through the Capacity service: the service probes today's machine,
+     * which is the one thing a replay must not do. A projection replayed against the current server
+     * would silently answer a different question from the one it was saved to answer.
+     */
+    public function replay(Run $run): ?Projection
+    {
+        $stored = $run->projection;
+
+        if (!isset($stored['resources'], $stored['workload'])) {
+            return null;
+        }
+
+        try {
+            $model = new CapacityModel(
+                Resources::fromArray((array)$stored['resources']),
+                Workload::fromArray((array)$stored['workload']),
+            );
+
+            $ladder = array_map(
+                static fn(array $row): int => (int)$row['users'],
+                array_values((array)($stored['rows'] ?? [])),
+            );
+
+            return $model->project($ladder === [] ? null : $ladder);
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     /**
@@ -152,6 +218,12 @@ class Runs extends Component
             machine: (array)($payload['machine'] ?? []),
             findings: array_values((array)($payload['findings'] ?? [])),
             dateCreated: DateTimeHelper::toDateTime($record->dateCreated) ?: null,
+            client: isset($payload['measurement']['client']) && is_string($payload['measurement']['client'])
+                ? $payload['measurement']['client']
+                : null,
+            measuredAt: isset($payload['measurement']['measuredAt']) && is_string($payload['measurement']['measuredAt'])
+                ? (DateTimeHelper::toDateTime($payload['measurement']['measuredAt']) ?: null)
+                : null,
         );
     }
 }

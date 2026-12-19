@@ -4,11 +4,7 @@ namespace justinholtweb\heat\controllers;
 
 use Craft;
 use craft\web\Controller;
-use justinholtweb\heat\capacity\CapacityModel;
-use justinholtweb\heat\capacity\Projection;
 use justinholtweb\heat\models\Presets;
-use justinholtweb\heat\models\Resources;
-use justinholtweb\heat\models\Workload;
 use justinholtweb\heat\Plugin;
 use yii\web\NotFoundHttpException;
 use yii\web\Response;
@@ -50,7 +46,7 @@ class RunsController extends Controller
             'title' => $run->label !== '' ? $run->label : Craft::t('heat', 'Run #{id}', ['id' => $run->id]),
             'selectedSubnavItem' => 'runs',
             'run' => $run,
-            'projection' => $this->replay($run->projection),
+            'projection' => Plugin::getInstance()->runs->replay($run),
             'mixes' => Presets::mixes(),
         ]);
     }
@@ -65,31 +61,5 @@ class RunsController extends Controller
         $this->setSuccessFlash(Craft::t('heat', 'Run deleted.'));
 
         return $this->redirect('heat/runs');
-    }
-
-    /**
-     * Rebuilds a stored projection from the inputs it was made with.
-     *
-     * @param array<string, mixed> $stored
-     */
-    private function replay(array $stored): ?Projection
-    {
-        if (!isset($stored['resources'], $stored['workload'])) {
-            return null;
-        }
-
-        // Built directly rather than through the Capacity service: the service probes today's
-        // machine, which is the one thing a replay must not do.
-        $model = new CapacityModel(
-            Resources::fromArray((array)$stored['resources']),
-            Workload::fromArray((array)$stored['workload']),
-        );
-
-        $ladder = array_map(
-            static fn(array $row): int => (int)$row['users'],
-            array_values((array)($stored['rows'] ?? [])),
-        );
-
-        return $model->project($ladder === [] ? null : $ladder);
     }
 }

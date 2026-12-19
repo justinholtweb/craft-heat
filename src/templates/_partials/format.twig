@@ -30,3 +30,17 @@
 {% macro count(value) %}
     {%- if value is null -%}—{%- else -%}{{ value|number_format(0) }}{%- endif -%}
 {% endmacro %}
+
+{#
+    The word for a note's severity, shown above it. The coloured border says the same thing to
+    anyone who can see colour; this says it to everyone else.
+#}
+{% macro level(level) %}
+    {%- if level == 'critical' -%}
+        <span class="heat-note__level">{{ 'Critical'|t('heat') }}</span>
+    {%- elseif level == 'warning' -%}
+        <span class="heat-note__level">{{ 'Warning'|t('heat') }}</span>
+    {%- elseif level == 'notice' -%}
+        <span class="heat-note__level">{{ 'Note'|t('heat') }}</span>
+    {%- endif -%}
+{% endmacro %}

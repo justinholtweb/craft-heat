@@ -4,10 +4,17 @@ namespace justinholtweb\heat\services;
 
 use Craft;
 use craft\base\Component;
-use GuzzleHttp\Client;
-use GuzzleHttp\Cookie\CookieJar;
-use GuzzleHttp\RequestOptions;
+use craft\helpers\App;
+use craft\queue\QueueInterface;
+use DateTimeImmutable;
 use justinholtweb\heat\measure\Aggregate;
+use justinholtweb\heat\measure\drivers\BinaryDriver;
+use justinholtweb\heat\measure\drivers\Driver;
+use justinholtweb\heat\measure\drivers\HeatLoadUnavailable;
+use justinholtweb\heat\measure\drivers\PhpDriver;
+use justinholtweb\heat\measure\Meter;
+use justinholtweb\heat\measure\PassLog;
+use justinholtweb\heat\measure\Plan;
 use justinholtweb\heat\measure\TestUser;
 use justinholtweb\heat\measure\WorkProbe;
 use justinholtweb\heat\models\Measurement;
@@ -34,6 +41,14 @@ use Throwable;
  * What it does measure, per scenario: wall time, real CPU time, database time and query count, peak
  * memory, and whether anything on the origin ran at all. Split across two passes because the query
  * profiler is not free — see {@see Aggregate}.
+ *
+ * **Deciding and sending are separate.** Everything that decides — which pages, how many samples,
+ * the signed tokens, the throwaway account, and afterwards the arithmetic — happens here, and is
+ * written down as a {@see Plan}. Sending the requests is a driver's job: the built-in Guzzle client
+ * ({@see PhpDriver}) or the `heat-load` binary ({@see BinaryDriver}). Both report back through the
+ * same events, read by the same {@see PassLog}, so they produce the same measurements — and the
+ * binary can be handed a plan and run from another machine entirely, which is the honest place for
+ * a client to be.
  */
 class Measure extends Component
 {
@@ -45,22 +60,29 @@ class Measure extends Component
     ];
 
     /** Endpoint used to price a Craft request that does nothing else. */
-    private const FLOOR_PATH = 'actions/users/session-info';
+    public const FLOOR_PATH = 'actions/users/session-info';
+
+    /** User agent the built-in client sends. */
+    public const USER_AGENT_PHP = 'Heat/5.0 (+capacity measurement)';
+
+    /** User agent `heat-load` is told to send, so a log line says which client it came from. */
+    public const USER_AGENT_HEAT_LOAD = 'Heat/5.0 (+capacity measurement; heat-load)';
+
+    /** Cache key for the plans handed out for remote runs and not yet ingested. */
+    public const PLANS_CACHE_KEY = 'heat:plans';
+
+    /** What each phase is doing, for progress output. */
+    private const PHASE_MESSAGES = [
+        PassLog::FLOOR => 'Pricing a bare Craft request',
+        Presets::SCENARIO_ANON_UNCACHED => 'Measuring pages Craft has to render',
+        Presets::SCENARIO_ANON_CACHED => 'Measuring pages as a visitor gets them',
+        Presets::SCENARIO_USER => 'Measuring the same pages signed in',
+    ];
+
+    /** Said whenever the built-in client is used, because it is the one thing it does worse. */
+    private const PHP_CLIENT_CAVEAT = 'Run from a queue job on the web runner, that client occupies one of the PHP workers being counted — a small distortion over a few dozen requests, and one heat-load does not have.';
 
     private float $startedAt = 0.0;
-    private int $requests = 0;
-    private int $failures = 0;
-
-    /**
-     * Distinct reasons requests failed, and how often each happened.
-     *
-     * A pass that reports "9 of 12 requests failed" and stops has told the operator nothing they can
-     * act on — the useful half is always *why*, and it is nearly always one reason repeated. Kept as
-     * a tally rather than a list so a hundred identical timeouts read as one line.
-     *
-     * @var array<string, int>
-     */
-    private array $failureReasons = [];
 
     /** @var list<string> */
     private array $notes = [];
@@ -68,80 +90,481 @@ class Measure extends Component
     /** @var list<string> */
     private array $skipped = [];
 
+    /** Which client sent the pass, and why that one. Kept apart so a fallback can replace it. */
+    private ?string $clientNote = null;
+
     /**
      * Runs a pass and returns everything it found.
      *
      * @param callable(string, string): void|null $progress Called with (scenario, message).
+     * @param string|null $loadGenerator `auto`, `binary` or `php`; null uses the setting.
      */
-    public function run(?callable $progress = null): MeasurementRun
+    public function run(?callable $progress = null, ?string $loadGenerator = null): MeasurementRun
     {
-        /** @var Settings $settings */
-        $settings = Plugin::getInstance()->getSettings();
+        $settings = $this->settings();
 
         $this->startedAt = microtime(true);
-        $this->requests = 0;
-        $this->failures = 0;
-        $this->failureReasons = [];
         $this->notes = [];
         $this->skipped = [];
+        $this->clientNote = null;
 
-        $this->guardEnvironment($settings);
+        $this->guardEnvironment();
         $this->noteEnvironment();
+        $this->purgeOrphans();
 
-        // A previous run may have been killed between creating a throwaway and deleting it. Clearing
-        // first, every time, is what stops that becoming a pile.
-        $orphans = TestUser::purgeOrphans() + WorkProbe::purgeOrphans();
+        $pages = $this->pages();
+        $mode = $loadGenerator ?? $settings->loadGenerator;
 
-        if ($orphans > 0) {
-            $this->notes[] = sprintf('Cleared %d leftover probe record(s) from an earlier run that did not finish.', $orphans);
-        }
+        // Chosen before anything is created, so a `binary` setting that cannot be honoured fails
+        // the pass without leaving a throwaway account to clean up.
+        $driver = $this->driver($mode, $settings);
 
-        /** @var Targets $targets */
-        $targets = Plugin::getInstance()->targets;
-
-        $pages = $targets->pages();
-
-        if ($pages === []) {
-            throw new \RuntimeException('Heat could not find any pages on this site to measure.');
-        }
-
-        $client = $this->client($settings);
-        $samples = [];
-
-        $floor = $this->measureFloor($client, $targets, $settings, $progress);
+        $account = null;
+        $log = null;
+        $hasFloor = false;
 
         try {
-            $samples = array_merge(
-                $samples,
-                $this->measureAnonymous($client, $targets, $pages, $settings, $progress),
-                $this->measureLoggedIn($client, $pages, $settings, $progress),
-                $this->measureWork($floor, $settings, $progress),
+            $account = $this->throwawayAccount();
+
+            $plan = $this->buildPlan(
+                $pages,
+                $account,
+                // The tokens must outlive the whole pass, not just its first request.
+                max(Probe::TTL_SECONDS, $settings->maxRunSeconds + BinaryDriver::GRACE_SECONDS + 60),
+                $driver instanceof BinaryDriver ? self::USER_AGENT_HEAT_LOAD : self::USER_AGENT_PHP,
             );
+
+            $hasFloor = $this->hasPhase($plan, PassLog::FLOOR);
+            $log = new PassLog($plan->limits());
+
+            try {
+                $this->execute($driver, $plan, $log, $progress);
+            } catch (HeatLoadUnavailable $e) {
+                if ($mode !== Settings::LOAD_GENERATOR_AUTO || $log->started) {
+                    throw new \RuntimeException('heat-load could not run the pass. ' . $e->getMessage(), 0, $e);
+                }
+
+                $this->clientNote = sprintf(
+                    'Sent by the built-in PHP client, because heat-load was found but would not run: %s %s',
+                    rtrim($e->getMessage(), '.') . '.',
+                    self::PHP_CLIENT_CAVEAT,
+                );
+
+                $driver = new PhpDriver();
+                $log = new PassLog($plan->limits());
+                $this->execute($driver, $plan, $log, $progress);
+            }
+        } catch (\RuntimeException $e) {
+            if ($log === null || !$log->started) {
+                throw $e;
+            }
+
+            $this->notes[] = 'The pass stopped early: ' . $e->getMessage();
+        } catch (Throwable $e) {
+            if ($log === null) {
+                throw $e;
+            }
+
+            $this->notes[] = 'The pass stopped early: ' . $e->getMessage();
+        } finally {
+            $account?->destroy();
+        }
+
+        $floor = $this->floorFrom($log, $hasFloor);
+        $work = [];
+
+        try {
+            $work = $this->measureWork($floor, $settings, $progress);
         } catch (Throwable $e) {
             $this->notes[] = 'The pass stopped early: ' . $e->getMessage();
         }
 
-        return $this->assemble($samples, $floor);
+        return $this->assemble($log, $work, $floor, $driver->name(), microtime(true) - $this->startedAt);
     }
 
     /**
-     * Refuses to run on production unless explicitly allowed.
+     * Writes a plan for `heat-load` to run from somewhere else.
      *
-     * A pass is gentle — a few dozen sequential requests — but it does create and delete records, and
-     * "gentle" is a judgement somebody else's site owner is entitled to make for themselves.
+     * The throwaway account is created now and lives until the results come back through
+     * {@see ingest()}, or until the plan expires and the next pass clears it as an orphan. The plan
+     * is remembered — its ID, expiry and account — for exactly as long as it is valid, so results
+     * can only be ingested for a plan this installation issued.
+     *
+     * @return array{plan: Plan, warnings: list<string>}
      */
-    private function guardEnvironment(Settings $settings): void
+    public function plan(int $ttlSeconds = Probe::TTL_SECONDS): array
+    {
+        $this->notes = [];
+        $this->skipped = [];
+
+        $this->guardEnvironment();
+        $this->purgeOrphans();
+
+        $ttlSeconds = max(60, min(Plan::MAX_TTL_SECONDS, $ttlSeconds));
+        $pages = $this->pages();
+        $account = $this->throwawayAccount();
+
+        try {
+            $plan = $this->buildPlan($pages, $account, $ttlSeconds, self::USER_AGENT_HEAT_LOAD);
+            $this->rememberPlan($plan, $account?->username);
+        } catch (Throwable $e) {
+            $account?->destroy();
+
+            throw $e;
+        }
+
+        return ['plan' => $plan, 'warnings' => array_merge($this->notes, $this->skipped)];
+    }
+
+    /**
+     * Turns results from a remote `heat-load` run back into a measurement, exactly as a local pass
+     * would have: the same parsing, the same work probes, the same assembly.
+     *
+     * @param iterable<string> $lines JSON Lines, as `heat-load run` wrote them.
+     * @param callable(string, string): void|null $progress
+     */
+    public function ingest(iterable $lines, ?callable $progress = null): MeasurementRun
+    {
+        $settings = $this->settings();
+
+        $this->startedAt = microtime(true);
+        $this->notes = [];
+        $this->skipped = [];
+        $this->clientNote = null;
+
+        $this->guardEnvironment();
+
+        $log = new PassLog([
+            'maxRequests' => $settings->maxRequests,
+            'maxRunSeconds' => $settings->maxRunSeconds,
+            'abortErrorRate' => $settings->abortErrorRate,
+        ]);
+
+        $number = 0;
+
+        foreach ($lines as $line) {
+            $number++;
+
+            try {
+                $log->consumeLine($line);
+            } catch (\InvalidArgumentException $e) {
+                throw new \InvalidArgumentException(sprintf('Line %d of the results: %s', $number, $e->getMessage()), 0, $e);
+            }
+        }
+
+        if ($log->planId === null) {
+            throw new \InvalidArgumentException('These results have no start line, so there is no way to tell which plan they belong to.');
+        }
+
+        $issued = $this->issuedPlan($log->planId);
+
+        if ($issued === null) {
+            throw new \InvalidArgumentException(sprintf(
+                'This site did not issue plan %s, or it has expired or already been ingested. Results are only accepted for a plan this site wrote, while it is valid. Write a new one with `craft heat/measure/plan`.',
+                $log->planId,
+            ));
+        }
+
+        try {
+            $this->clientNote = sprintf('Measured by %s from plan %s, run remotely and ingested here.', self::clientName($log), $log->planId);
+
+            if (!$log->ended) {
+                $this->notes[] = 'The results stop before heat-load’s end line, so the run was cut short. What it measured before then has been kept.';
+            }
+
+            $floor = $this->floorFrom($log, (bool)$issued['hasFloor']);
+            $work = $this->measureWork($floor, $settings, $progress);
+        } finally {
+            $this->forgetPlan($log->planId);
+
+            if (is_string($issued['username']) && $issued['username'] !== '') {
+                TestUser::destroyByUsername($issued['username']);
+            }
+        }
+
+        return $this->assemble(
+            $log,
+            $work,
+            $floor,
+            self::clientName($log),
+            ($log->clientSeconds ?? 0.0) + (microtime(true) - $this->startedAt),
+        );
+    }
+
+    /**
+     * Why a pass may not start here, in words fit to show the person who asked, or null if it may.
+     *
+     * A pass is gentle — a few dozen sequential requests — but it does create and delete records,
+     * and "gentle" is a judgement somebody else's site owner is entitled to make for themselves.
+     */
+    public function productionRefusal(): ?string
     {
         $environment = strtolower((string)Craft::$app->env);
-
         $looksLikeProduction = in_array($environment, ['production', 'prod', 'live'], true);
 
-        if ($looksLikeProduction && !$settings->allowProduction) {
-            throw new \RuntimeException(
-                'This is the ' . $environment . ' environment, and runs on production are switched off. '
-                . 'A pass sends a few dozen sequential requests and creates and deletes a throwaway account — '
-                . 'gentle, but not something to start without meaning to. Turn it on in Heat’s settings.',
+        if (!$looksLikeProduction || $this->settings()->allowProduction) {
+            return null;
+        }
+
+        return 'This is the ' . $environment . ' environment, and runs on production are switched off. '
+            . 'A pass sends a few dozen sequential requests and creates and deletes a throwaway account — '
+            . 'gentle, but not something to start without meaning to. Turn it on in Heat’s settings.';
+    }
+
+    /**
+     * Where a queued pass has got to: `queued`, `running`, `failed`, or null when there is none.
+     *
+     * Read from Craft's own queue rather than tracked separately, so the answer cannot disagree
+     * with the queue manager. Only Craft's database queue can be asked; anything else answers null.
+     */
+    public function queuedPassState(): ?string
+    {
+        $queue = Craft::$app->getQueue();
+
+        if (!$queue instanceof QueueInterface) {
+            return null;
+        }
+
+        $description = Craft::t('heat', 'Measuring what a request costs');
+
+        try {
+            $jobs = $queue->getJobInfo(100);
+        } catch (Throwable) {
+            return null;
+        }
+
+        foreach ($jobs as $job) {
+            if (($job['description'] ?? null) !== $description) {
+                continue;
+            }
+
+            return match ((int)($job['status'] ?? 0)) {
+                \yii\queue\Queue::STATUS_RESERVED => 'running',
+                \craft\queue\Queue::STATUS_FAILED => 'failed',
+                default => 'queued',
+            };
+        }
+
+        return null;
+    }
+
+    /**
+     * Finds the `heat-load` binary the settings point at, without running it.
+     *
+     * @return array{path: string|null, looked: list<string>}
+     */
+    public function locateBinary(?Settings $settings = null): array
+    {
+        $settings ??= $this->settings();
+        $vendor = Craft::getAlias('@vendor', false);
+
+        return BinaryDriver::locate(
+            $settings->resolvedLoadGeneratorPath(),
+            ($env = App::env('HEAT_LOAD_BINARY')) !== null && $env !== false ? (string)$env : null,
+            is_string($vendor) ? $vendor . '/bin' : null,
+            ($path = getenv('PATH')) !== false ? $path : null,
+        );
+    }
+
+    /**
+     * The plans issued for remote runs that are still valid, by ID.
+     *
+     * @return array<string, array{expiresAt: int, username: string|null, hasFloor: bool}>
+     */
+    public function issuedPlans(): array
+    {
+        $plans = Craft::$app->getCache()->get(self::PLANS_CACHE_KEY);
+
+        if (!is_array($plans)) {
+            return [];
+        }
+
+        $now = time();
+
+        return array_filter($plans, static fn($plan): bool => is_array($plan) && (int)($plan['expiresAt'] ?? 0) > $now);
+    }
+
+    /**
+     * @return array{expiresAt: int, username: string|null, hasFloor: bool}|null
+     */
+    public function issuedPlan(string $id): ?array
+    {
+        return $this->issuedPlans()[$id] ?? null;
+    }
+
+    /**
+     * Picks the client, and says which one and why.
+     */
+    private function driver(string $mode, Settings $settings): Driver
+    {
+        if ($mode === Settings::LOAD_GENERATOR_PHP) {
+            $this->clientNote = 'Sent by the built-in PHP client, as configured. ' . self::PHP_CLIENT_CAVEAT;
+
+            return new PhpDriver();
+        }
+
+        $why = null;
+        $binary = null;
+
+        if (!BinaryDriver::procOpenAvailable()) {
+            $why = 'proc_open() is disabled on this PHP, so heat-load cannot be started';
+        } else {
+            $found = $this->locateBinary($settings);
+            $binary = $found['path'];
+
+            if ($binary === null) {
+                $why = $settings->resolvedLoadGeneratorPath() !== null
+                    ? sprintf('the configured path %s is not an executable file', $settings->resolvedLoadGeneratorPath())
+                    : 'no heat-load binary was found (looked in HEAT_LOAD_BINARY, vendor/bin and the PATH)';
+            }
+        }
+
+        if ($binary !== null) {
+            $this->clientNote = sprintf('Sent by heat-load (%s), outside PHP, so the requests did not take a worker from the pool being measured.', $binary);
+
+            return new BinaryDriver($binary);
+        }
+
+        if ($mode === Settings::LOAD_GENERATOR_BINARY) {
+            throw new \RuntimeException(sprintf(
+                'Heat is set to measure with heat-load, but %s. Install it, point the “heat-load binary” setting at it, or set the load generator to “auto”.',
+                $why,
+            ));
+        }
+
+        $this->clientNote = sprintf('Sent by the built-in PHP client, because %s. %s', $why, self::PHP_CLIENT_CAVEAT);
+
+        return new PhpDriver();
+    }
+
+    /**
+     * Runs the plan through a driver, feeding every event into the log as it arrives.
+     *
+     * @param callable(string, string): void|null $progress
+     */
+    private function execute(Driver $driver, Plan $plan, PassLog $log, ?callable $progress): void
+    {
+        $announced = [];
+
+        try {
+            $driver->run($plan, static function(array $event) use ($log, $progress, &$announced): void {
+                $log->consume($event);
+
+                $scenario = (string)($event['scenario'] ?? '');
+
+                if ($progress !== null && $scenario !== '' && !isset($announced[$scenario])) {
+                    $announced[$scenario] = true;
+                    $progress($scenario, self::PHASE_MESSAGES[$scenario] ?? 'Measuring ' . $scenario);
+                }
+            });
+        } finally {
+            if ($driver instanceof BinaryDriver && $driver->invalidLines() > 0) {
+                $this->notes[] = sprintf('heat-load wrote %d line(s) that were not results; they were ignored.', $driver->invalidLines());
+            }
+        }
+    }
+
+    /**
+     * Writes down everything a client needs to run the pass.
+     *
+     * @param list<string> $pages
+     */
+    private function buildPlan(array $pages, ?TestUser $account, int $ttlSeconds, string $userAgent): Plan
+    {
+        $settings = $this->settings();
+
+        /** @var Targets $targets */
+        $targets = Plugin::getInstance()->targets;
+        $base = $targets->baseUrl();
+
+        $samples = $settings->samplesPerScenario;
+        $composition = Plan::compositionSamples($samples);
+        $phases = [];
+
+        if ($base !== null) {
+            // What a Craft request costs before it does anything of its own. Measured against the
+            // session-info endpoint, which routes, boots and answers without rendering a template
+            // or running an element query. Interesting by itself — "a request costs 28ms before
+            // your templates start" is a number most people have never seen — and load-bearing for
+            // the in-process probes, which measure work that arrives as a request but is not one.
+            $floorTiming = Plan::floorTimingSamples($samples);
+            $phases[] = Plan::phase(
+                PassLog::FLOOR,
+                [$base . self::FLOOR_PATH],
+                // session-info refuses outright — with a 400, not a redirect — unless the caller
+                // says it accepts JSON. Worth knowing before writing anything that calls a Craft
+                // action endpoint expecting it to behave like a page.
+                ['Accept' => 'application/json'],
+                0,
+                $floorTiming,
+                Plan::compositionSamples($floorTiming),
             );
+        }
+
+        $phases[] = Plan::phase(
+            Presets::SCENARIO_ANON_UNCACHED,
+            $targets->cacheBusted($pages, bin2hex(random_bytes(8))),
+            [],
+            $settings->warmupRequests,
+            $samples,
+            $composition,
+        );
+
+        $phases[] = Plan::phase(
+            Presets::SCENARIO_ANON_CACHED,
+            $pages,
+            [],
+            $settings->warmupRequests,
+            $samples,
+            $composition,
+        );
+
+        if ($account !== null && $base !== null) {
+            $phases[] = Plan::phase(
+                Presets::SCENARIO_USER,
+                $pages,
+                [],
+                $settings->warmupRequests,
+                $samples,
+                $composition,
+                Plan::craftSession(
+                    $base,
+                    self::FLOOR_PATH,
+                    $account->username,
+                    $account->password,
+                    (string)Craft::$app->getConfig()->getGeneral()->csrfTokenName,
+                ),
+            );
+        }
+
+        return Plan::build(
+            id: bin2hex(random_bytes(8)),
+            generator: sprintf('Heat %s (Craft %s)', Plugin::getInstance()->getVersion(), Craft::$app->getVersion()),
+            createdAt: new DateTimeImmutable(),
+            ttlSeconds: $ttlSeconds,
+            environment: (string)(Craft::$app->env ?: 'unknown'),
+            probeHeader: Probe::HEADER,
+            metricsHeader: Probe::METRICS_HEADER,
+            tokens: [
+                Measurement::MODE_TIMING => Probe::mint(Measurement::MODE_TIMING, $ttlSeconds),
+                Measurement::MODE_COMPOSITION => Probe::mint(Measurement::MODE_COMPOSITION, $ttlSeconds),
+            ],
+            client: Plan::client($userAgent, $settings->verifyTls),
+            limits: [
+                'maxRequests' => $settings->maxRequests,
+                'maxRunSeconds' => $settings->maxRunSeconds,
+                'abortErrorRate' => $settings->abortErrorRate,
+            ],
+            phases: $phases,
+        );
+    }
+
+    private function guardEnvironment(): void
+    {
+        $refusal = $this->productionRefusal();
+
+        if ($refusal !== null) {
+            throw new \RuntimeException($refusal);
         }
     }
 
@@ -151,206 +574,126 @@ class Measure extends Component
             $this->notes[] = 'devMode was on. Every figure here describes a site logging every query and recompiling templates on each request — several times slower than the same code in production, and not a basis for planning capacity.';
         }
 
-        if (!\justinholtweb\heat\measure\Meter::canMeasureCpu()) {
+        if (!Meter::canMeasureCpu()) {
             $this->notes[] = 'This host does not allow getrusage(), so CPU time could not be measured. Everything that is not database time is reported as “blocked on something else”, which will overstate how much of the load is waiting rather than working.';
         }
     }
 
-    private function client(Settings $settings): Client
-    {
-        return Craft::createGuzzleClient([
-            RequestOptions::TIMEOUT => 30,
-            RequestOptions::CONNECT_TIMEOUT => 10,
-            RequestOptions::HTTP_ERRORS => false,
-            RequestOptions::ALLOW_REDIRECTS => false,
-            RequestOptions::VERIFY => $settings->verifyTls,
-            RequestOptions::HEADERS => [
-                'User-Agent' => 'Heat/5.0 (+capacity measurement)',
-                // Nothing Heat requests should ever be written into a shared cache as though a
-                // visitor had asked for it.
-                'Cache-Control' => 'no-store',
-            ],
-        ]);
-    }
-
     /**
-     * What a Craft request costs before it does anything of its own.
-     *
-     * Measured against the session-info endpoint, which routes, boots and answers without rendering
-     * a template or running an element query. Interesting by itself — "a request costs 28ms before
-     * your templates start" is a number most people have never seen — and load-bearing for the
-     * in-process probes, which measure work that arrives as a request but is not one.
-     *
-     * @param callable(string, string): void|null $progress
+     * A previous run may have been killed between creating a throwaway and deleting it. Clearing
+     * first, every time, is what stops that becoming a pile — except for the accounts belonging to
+     * plans still out on another machine, which are not orphans yet.
      */
-    private function measureFloor(Client $client, Targets $targets, Settings $settings, ?callable $progress): float
+    private function purgeOrphans(): void
     {
-        $base = $targets->baseUrl();
+        $live = array_values(array_filter(array_map(
+            static fn(array $plan): ?string => $plan['username'] ?? null,
+            $this->issuedPlans(),
+        )));
 
-        if ($base === null) {
-            return 0.0;
-        }
+        $orphans = TestUser::purgeOrphans($live) + WorkProbe::purgeOrphans();
 
-        $url = $base . self::FLOOR_PATH;
-
-        $progress && $progress('floor', 'Pricing a bare Craft request');
-
-        $samples = $this->sample(
-            $client,
-            'floor',
-            [$url],
-            $settings,
-            null,
-            max(3, (int)ceil($settings->samplesPerScenario / 2)),
-            0,
-            // session-info refuses outright — with a 400, not a redirect — unless the caller says it
-            // accepts JSON. Worth knowing before writing anything that calls a Craft action endpoint
-            // expecting it to behave like a page.
-            ['Accept' => 'application/json'],
-        );
-
-        $usable = array_filter($samples, static fn(Measurement $m): bool => $m->isUsable() && !$m->servedByProxy);
-
-        if ($usable === []) {
-            $this->notes[] = 'Could not price a bare Craft request, so the editor and queue figures cover only the work itself and not the request that carries it — they will be understated.';
-
-            return 0.0;
-        }
-
-        return Aggregate::trimmedMean(array_map(static fn(Measurement $m): float => $m->wallMs, array_values($usable)));
-    }
-
-    /**
-     * @param list<string> $pages
-     * @param callable(string, string): void|null $progress
-     * @return list<Measurement>
-     */
-    private function measureAnonymous(Client $client, Targets $targets, array $pages, Settings $settings, ?callable $progress): array
-    {
-        $nonce = bin2hex(random_bytes(8));
-
-        $progress && $progress(Presets::SCENARIO_ANON_UNCACHED, 'Measuring pages Craft has to render');
-
-        $uncached = $this->sample(
-            $client,
-            Presets::SCENARIO_ANON_UNCACHED,
-            $targets->cacheBusted($pages, $nonce),
-            $settings,
-            null,
-        );
-
-        $progress && $progress(Presets::SCENARIO_ANON_CACHED, 'Measuring pages as a visitor gets them');
-
-        $cached = $this->sample(
-            $client,
-            Presets::SCENARIO_ANON_CACHED,
-            $pages,
-            $settings,
-            null,
-        );
-
-        return array_merge($uncached, $cached);
-    }
-
-    /**
-     * @param list<string> $pages
-     * @param callable(string, string): void|null $progress
-     * @return list<Measurement>
-     */
-    private function measureLoggedIn(Client $client, array $pages, Settings $settings, ?callable $progress): array
-    {
-        $progress && $progress(Presets::SCENARIO_USER, 'Measuring the same pages signed in');
-
-        $account = null;
-        $jar = new CookieJar();
-
-        try {
-            $account = TestUser::create();
-
-            if (!$this->signIn($client, $jar, $account, $settings)) {
-                return [];
-            }
-
-            return $this->sample($client, Presets::SCENARIO_USER, $pages, $settings, $jar);
-        } catch (Throwable $e) {
-            $this->skipped[] = 'user — ' . $e->getMessage();
-
-            return [];
-        } finally {
-            $account?->destroy();
+        if ($orphans > 0) {
+            $this->notes[] = sprintf('Cleared %d leftover probe record(s) from an earlier run that did not finish.', $orphans);
         }
     }
 
     /**
-     * Signs the throwaway account in through the ordinary login action.
+     * @return list<string>
      */
-    private function signIn(Client $client, CookieJar $jar, TestUser $account, Settings $settings): bool
+    private function pages(): array
     {
         /** @var Targets $targets */
         $targets = Plugin::getInstance()->targets;
-        $base = $targets->baseUrl();
+        $pages = $targets->pages();
 
-        if ($base === null) {
-            return false;
+        if ($pages === []) {
+            throw new \RuntimeException('Heat could not find any pages on this site to measure.');
         }
 
-        $info = $client->get($base . self::FLOOR_PATH, [
-            RequestOptions::COOKIES => $jar,
-            RequestOptions::HEADERS => ['Accept' => 'application/json'],
-        ]);
+        return $pages;
+    }
 
-        $token = json_decode((string)$info->getBody(), true)['csrfTokenValue'] ?? null;
+    /**
+     * The account the logged-in phase signs in as, or null — with the reason recorded — if one
+     * cannot be made.
+     */
+    private function throwawayAccount(): ?TestUser
+    {
+        try {
+            return TestUser::create();
+        } catch (Throwable $e) {
+            $this->skipped[] = 'user — ' . $e->getMessage();
 
-        if (!is_string($token)) {
-            return false;
+            return null;
+        }
+    }
+
+    private function hasPhase(Plan $plan, string $scenario): bool
+    {
+        foreach ($plan->phases() as $phase) {
+            if (($phase['scenario'] ?? null) === $scenario) {
+                return true;
+            }
         }
 
-        $response = $client->post($base . 'actions/users/login', [
-            RequestOptions::COOKIES => $jar,
-            RequestOptions::HEADERS => [
-                'Accept' => 'application/json',
-                'X-Requested-With' => 'XMLHttpRequest',
-            ],
-            RequestOptions::FORM_PARAMS => [
-                'loginName' => $account->username,
-                'password' => $account->password,
-                Craft::$app->getConfig()->getGeneral()->csrfTokenName => $token,
-            ],
-        ]);
+        return false;
+    }
 
-        $this->requests += 2;
+    private function floorFrom(?PassLog $log, bool $hadFloorPhase): float
+    {
+        $floor = $log?->floorMs();
 
-        if ($response->getStatusCode() !== 200) {
-            return false;
+        if ($floor === null && $hadFloorPhase) {
+            $this->notes[] = 'Could not price a bare Craft request, so the editor and queue figures cover only the work itself and not the request that carries it — they will be understated.';
         }
 
-        // Verified by asking the site who it thinks we are, rather than by reading the login
-        // response. Craft's JSON login payload has changed shape between versions and carries no
-        // field that reliably means "you are signed in"; the session endpoint answers the actual
-        // question, and answers it the same way in every version.
-        $check = $client->get($base . self::FLOOR_PATH, [
-            RequestOptions::COOKIES => $jar,
-            RequestOptions::HEADERS => ['Accept' => 'application/json'],
-        ]);
+        return $floor ?? 0.0;
+    }
 
-        $this->requests++;
+    private static function clientName(PassLog $log): string
+    {
+        return $log->clientVersion !== null ? 'heat-load ' . $log->clientVersion : 'heat-load';
+    }
 
-        $info = json_decode((string)$check->getBody(), true);
+    private function rememberPlan(Plan $plan, ?string $username): void
+    {
+        $plans = $this->issuedPlans();
+        $expiresAt = $plan->expiresAt()->getTimestamp();
 
-        if (!is_array($info)) {
-            return false;
+        $plans[$plan->id()] = [
+            'expiresAt' => $expiresAt,
+            'username' => $username,
+            'hasFloor' => $this->hasPhase($plan, PassLog::FLOOR),
+        ];
+
+        $longest = max(array_map(static fn(array $p): int => (int)$p['expiresAt'], $plans));
+
+        Craft::$app->getCache()->set(self::PLANS_CACHE_KEY, $plans, max(1, $longest - time()));
+    }
+
+    private function forgetPlan(string $id): void
+    {
+        $plans = $this->issuedPlans();
+        unset($plans[$id]);
+
+        if ($plans === []) {
+            Craft::$app->getCache()->delete(self::PLANS_CACHE_KEY);
+
+            return;
         }
 
-        $signedIn = ($info['isGuest'] ?? true) === false || !empty($info['id']);
+        $longest = max(array_map(static fn(array $p): int => (int)$p['expiresAt'], $plans));
 
-        if (!$signedIn) {
-            $this->skipped[] = sprintf(
-                'user — the throwaway account could not sign in (login returned %d). A site with two-factor authentication, a required user field or a custom login flow will do this; the logged-in path is the expensive one, so it is worth setting up a way to measure it.',
-                $response->getStatusCode(),
-            );
-        }
+        Craft::$app->getCache()->set(self::PLANS_CACHE_KEY, $plans, max(1, $longest - time()));
+    }
 
-        return $signedIn;
+    private function settings(): Settings
+    {
+        /** @var Settings $settings */
+        $settings = Plugin::getInstance()->getSettings();
+
+        return $settings;
     }
 
     /**
@@ -378,183 +721,13 @@ class Measure extends Component
     }
 
     /**
-     * Requests the given URLs, warming up first, in both measurement modes.
+     * Turns what the client reported, plus the in-process work, into costs.
      *
-     * One request at a time, on purpose. See the class docblock.
-     *
-     * @param list<string> $urls
-     * @return list<Measurement>
+     * @param list<Measurement> $work
      */
-    private function sample(
-        Client $client,
-        string $scenario,
-        array $urls,
-        Settings $settings,
-        ?CookieJar $jar,
-        ?int $timingSamples = null,
-        ?int $warmup = null,
-        array $headers = [],
-    ): array {
-        if ($urls === []) {
-            return [];
-        }
-
-        $timingSamples ??= $settings->samplesPerScenario;
-        $compositionSamples = max(1, (int)ceil($timingSamples / 2));
-        $warmup ??= $settings->warmupRequests;
-
-        $measurements = [];
-        $index = 0;
-
-        for ($i = 0; $i < $warmup; $i++) {
-            $this->request($client, $scenario, $urls[$index++ % count($urls)], Measurement::MODE_TIMING, $jar, $headers);
-        }
-
-        foreach ([
-            [Measurement::MODE_TIMING, $timingSamples],
-            [Measurement::MODE_COMPOSITION, $compositionSamples],
-        ] as [$mode, $count]) {
-            for ($i = 0; $i < $count; $i++) {
-                if ($this->outOfBudget($settings)) {
-                    return $measurements;
-                }
-
-                $measurements[] = $this->request($client, $scenario, $urls[$index++ % count($urls)], $mode, $jar, $headers);
-            }
-        }
-
-        return $measurements;
-    }
-
-    /**
-     * @param array<string, string> $headers
-     */
-    private function request(
-        Client $client,
-        string $scenario,
-        string $url,
-        string $mode,
-        ?CookieJar $jar,
-        array $headers = [],
-    ): Measurement {
-        $options = [
-            RequestOptions::HEADERS => [Probe::HEADER => Probe::mint($mode)] + $headers,
-        ];
-
-        if ($jar !== null) {
-            $options[RequestOptions::COOKIES] = $jar;
-        }
-
-        $startedAt = microtime(true);
-
-        try {
-            $response = $client->get($url, $options);
-        } catch (Throwable $e) {
-            $this->requests++;
-            $this->recordFailure($this->describe($e));
-
-            return Measurement::failed($scenario, $mode, $url, $e->getMessage());
-        }
-
-        $this->requests++;
-
-        $clientMs = (microtime(true) - $startedAt) * 1000;
-        $status = $response->getStatusCode();
-
-        if ($status < 200 || $status >= 400) {
-            $this->recordFailure(sprintf('HTTP %d', $status));
-        }
-
-        $header = $response->getHeaderLine(Probe::METRICS_HEADER);
-        $metrics = null;
-
-        if ($header !== '') {
-            $decoded = json_decode((string)base64_decode($header, true), true);
-            $metrics = is_array($decoded) ? $decoded : null;
-        }
-
-        return Measurement::fromResponse($scenario, $mode, $url, $status, $clientMs, $metrics);
-    }
-
-    private function recordFailure(string $reason): void
+    private function assemble(?PassLog $log, array $work, float $floorMs, string $client, float $durationSeconds): MeasurementRun
     {
-        $this->failures++;
-        $this->failureReasons[$reason] = ($this->failureReasons[$reason] ?? 0) + 1;
-    }
-
-    /**
-     * A failure reason short enough to tally and specific enough to act on.
-     *
-     * Guzzle's exception messages carry the full request, the full response body and a stack of
-     * context; a hundred of them would bury the report. The first line is where the actual cause
-     * lives — "cURL error 60: SSL certificate problem" — and that is the part somebody can fix.
-     */
-    private function describe(Throwable $e): string
-    {
-        $message = trim(explode(PHP_EOL, $e->getMessage())[0]);
-
-        return mb_substr($message, 0, 160);
-    }
-
-    /**
-     * Whether the pass has spent its budget, in requests, seconds or patience.
-     */
-    private function outOfBudget(Settings $settings): bool
-    {
-        if ($this->requests >= $settings->maxRequests) {
-            $this->notes[] = sprintf('Stopped at the %d-request limit; some scenarios have fewer samples than asked for.', $settings->maxRequests);
-
-            return true;
-        }
-
-        if (microtime(true) - $this->startedAt >= $settings->maxRunSeconds) {
-            $this->notes[] = sprintf('Stopped at the %d-second time budget; some scenarios have fewer samples than asked for.', $settings->maxRunSeconds);
-
-            return true;
-        }
-
-        // Past a certain error rate the pass is no longer measuring the site, it is measuring the
-        // error page — and doing so while whatever is wrong gets no quieter.
-        if ($this->requests >= 10 && ($this->failures / $this->requests) > $settings->abortErrorRate) {
-            $this->notes[] = sprintf(
-                'Stopped: %d of %d requests failed, past the %d%% abort threshold. Nothing measured after that point would describe the site. %s',
-                $this->failures,
-                $this->requests,
-                (int)round($settings->abortErrorRate * 100),
-                $this->failureSummary(),
-            );
-
-            return true;
-        }
-
-        return false;
-    }
-
-    /**
-     * The failures, tallied, most common first.
-     */
-    private function failureSummary(): string
-    {
-        if ($this->failureReasons === []) {
-            return '';
-        }
-
-        arsort($this->failureReasons);
-
-        $parts = [];
-
-        foreach ($this->failureReasons as $reason => $count) {
-            $parts[] = sprintf('%s (×%d)', $reason, $count);
-        }
-
-        return 'What went wrong: ' . implode('; ', $parts) . '.';
-    }
-
-    /**
-     * @param list<Measurement> $samples
-     */
-    private function assemble(array $samples, float $floorMs): MeasurementRun
-    {
+        $samples = array_merge($log?->samples() ?? [], $work);
         $scenarios = Presets::scenarios();
         $costs = [];
         $spreads = [];
@@ -574,16 +747,26 @@ class Measure extends Component
             }
         }
 
+        $notes = array_merge(
+            $this->clientNote !== null ? [$this->clientNote] : [],
+            $this->notes,
+            $log->notes ?? [],
+        );
+        $this->notes = [];
+
         $this->noteCacheOutcome($costs);
+
+        $requests = $log->requests ?? 0;
+        $failures = $log->failures ?? 0;
 
         // Reported whether or not the pass aborted: a run that limped to the end with a third of its
         // requests failing is not a run to plan against either.
-        if ($this->failureReasons !== []) {
+        if ($log !== null && $log->failureReasons !== []) {
             $this->notes[] = sprintf(
                 '%d of %d requests did not come back usable. %s',
-                $this->failures,
-                $this->requests,
-                $this->failureSummary(),
+                $failures,
+                $requests,
+                $log->failureSummary(),
             );
         }
 
@@ -591,12 +774,13 @@ class Measure extends Component
             costs: $costs,
             samples: $samples,
             spreads: $spreads,
-            notes: $this->notes,
-            skipped: $this->skipped,
+            notes: array_merge($notes, $this->notes),
+            skipped: array_merge($this->skipped, $log->skipped ?? []),
             requestFloorMs: $floorMs,
-            durationSeconds: microtime(true) - $this->startedAt,
-            requests: $this->requests,
-            aborted: $this->failures > 0 && $this->requests > 0 && ($this->failures / $this->requests) > 0.5,
+            durationSeconds: $durationSeconds,
+            requests: $requests,
+            aborted: $failures > 0 && $requests > 0 && ($failures / $requests) > 0.5,
+            client: $client,
         );
     }
 

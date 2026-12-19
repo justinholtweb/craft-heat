@@ -5,6 +5,10 @@
     seen at different times — and because a report that renders differently depending on where you
     opened it is a report nobody trusts twice.
 
+    Headings start at h2: Craft draws the page's only h1. Every table has a caption (hidden, since
+    the heading above it already says the same thing to sighted readers) and real header cells, so a
+    screen reader can say "Visitors 416, Slowest 5%, 1.58s" rather than a bare number.
+
     @var projection \justinholtweb\heat\capacity\Projection
 #}
 
@@ -12,76 +16,80 @@
 
 {% set bottleneck = projection.bottleneck() %}
 {% set second = projection.secondBottleneck() %}
+{% set rps = tag('abbr', { text: 'rps'|t('heat'), title: 'requests per second'|t('heat') }) %}
 
-<div class="heat-hero">
+<dl class="heat-hero">
     <div class="heat-hero__cell">
-        <div class="heat-hero__label">{{ 'Ceiling'|t('heat') }}</div>
-        <div class="heat-hero__value">{{ fmt.rate(projection.ceiling()) }}</div>
-        <div class="heat-hero__note">
+        <dt class="heat-hero__label">{{ 'Ceiling'|t('heat') }}</dt>
+        <dd class="heat-hero__value">{{ fmt.rate(projection.ceiling()) }}</dd>
+        <dd class="heat-hero__note">
             {{ 'requests per second'|t('heat') }}
             {%- if bottleneck %}, {{ 'limited by {resource}'|t('heat', { resource: bottleneck.center.phrase() }) }}{% endif %}
-        </div>
+        </dd>
     </div>
 
     <div class="heat-hero__cell">
-        <div class="heat-hero__label">{{ 'Comfortable up to'|t('heat') }}</div>
-        <div class="heat-hero__value heat-hero__value--ok">{{ fmt.count(projection.comfortableUsers) }}</div>
-        <div class="heat-hero__note">{{ 'simultaneous visitors, nobody queueing'|t('heat') }}</div>
+        <dt class="heat-hero__label">{{ 'Comfortable up to'|t('heat') }}</dt>
+        <dd class="heat-hero__value heat-hero__value--ok">{{ fmt.count(projection.comfortableUsers) }}</dd>
+        <dd class="heat-hero__note">{{ 'simultaneous visitors, nobody queueing'|t('heat') }}</dd>
     </div>
 
     <div class="heat-hero__cell">
-        <div class="heat-hero__label">{{ 'Falls over at'|t('heat') }}</div>
-        <div class="heat-hero__value heat-hero__value--bad">
+        <dt class="heat-hero__label">{{ 'Falls over at'|t('heat') }}</dt>
+        <dd class="heat-hero__value heat-hero__value--bad">
             {{ projection.breakingUsers ? fmt.count(projection.breakingUsers) : '—' }}
-        </div>
-        <div class="heat-hero__note">
+        </dd>
+        <dd class="heat-hero__note">
             {{ projection.breakingUsers
                 ? 'simultaneous visitors — timeouts, 502s or waits nobody sits through'|t('heat')
                 : 'not within any load worth modelling'|t('heat') }}
-        </div>
+        </dd>
     </div>
 
     <div class="heat-hero__cell">
-        <div class="heat-hero__label">{{ 'Based on'|t('heat') }}</div>
-        <div class="heat-hero__value{{ projection.isMeasured() ? '' : ' heat-hero__value--warn' }}">
+        <dt class="heat-hero__label">{{ 'Based on'|t('heat') }}</dt>
+        <dd class="heat-hero__value{{ projection.isMeasured() ? '' : ' heat-hero__value--warn' }}">
             {{ projection.isMeasured() ? 'Measured'|t('heat') : 'Estimates'|t('heat') }}
-        </div>
-        <div class="heat-hero__note">
+        </dd>
+        <dd class="heat-hero__note">
             {{ projection.workload.label }} · {{ 'pauses {seconds}s between pages'|t('heat', {
                 seconds: projection.workload.thinkTimeSeconds|number_format(projection.workload.thinkTimeSeconds == projection.workload.thinkTimeSeconds|round ? 0 : 1),
             }) }}
-        </div>
+        </dd>
     </div>
-</div>
+</dl>
 
-{% if projection.warnings is not empty %}
-    {% for warning in projection.warnings %}
-        <div class="heat-note heat-note--warning">{{ warning }}</div>
-    {% endfor %}
-{% endif %}
+{% for warning in projection.warnings %}
+    <div class="heat-note heat-note--warning">
+        <span class="heat-note__level">{{ 'Warning'|t('heat') }}</span>
+        {{ warning }}
+    </div>
+{% endfor %}
 
-<h2>{{ 'What runs out, and in what order'|t('heat') }}</h2>
+<h2 id="heat-walls">{{ 'What runs out, and in what order'|t('heat') }}</h2>
 
 <table class="heat-table">
+    <caption class="heat-visually-hidden">{{ 'Resources that run out, first to give out first'|t('heat') }}</caption>
     <thead>
         <tr>
-            <th>{{ 'Resource'|t('heat') }}</th>
-            <th>{{ 'Available'|t('heat') }}</th>
-            <th>{{ 'Per request'|t('heat') }}</th>
-            <th>{{ 'Ceiling'|t('heat') }}</th>
-            <th>{{ 'How it was determined'|t('heat') }}</th>
+            <th scope="col">{{ 'Resource'|t('heat') }}</th>
+            <th scope="col">{{ 'Available'|t('heat') }}</th>
+            <th scope="col">{{ 'Per request'|t('heat') }}</th>
+            <th scope="col">{{ 'Ceiling'|t('heat') }}</th>
+            <th scope="col" class="heat-cell--text">{{ 'How it was determined'|t('heat') }}</th>
         </tr>
     </thead>
     <tbody>
         {% for item in projection.bottlenecks %}
             <tr>
-                <td class="heat-rank{{ item.isBinding() ? ' heat-rank--binding' : '' }}">
+                <th scope="row" class="heat-rank{{ item.isBinding() ? ' heat-rank--binding' : '' }}">
                     {{ item.rank }}. {{ item.label() }}
-                </td>
+                    {%- if item.isBinding() %}<span class="heat-visually-hidden"> ({{ 'runs out first'|t('heat') }})</span>{% endif %}
+                </th>
                 <td>{{ item.center.servers|number_format(item.center.servers == item.center.servers|round ? 0 : 2) }}</td>
                 <td>{{ fmt.duration(item.center.demandSeconds) }}</td>
-                <td>{{ fmt.rate(item.ceilingOrNull()) }} {{ 'rps'|t('heat') }}</td>
-                <td style="text-align: left; white-space: normal;">
+                <td>{{ fmt.rate(item.ceilingOrNull()) }} {{ rps }}</td>
+                <td class="heat-cell--text heat-cell--wrap">
                     {{ item.center.capacityNote }}
                     {% if item.center.estimated %}<span class="heat-estimated">{{ 'inferred'|t('heat') }}</span>{% endif %}
                 </td>
@@ -90,30 +98,34 @@
     </tbody>
 </table>
 
-<h2>{{ 'As visitors arrive'|t('heat') }}</h2>
+<h2 id="heat-ladder">{{ 'As visitors arrive'|t('heat') }}</h2>
 
 <table class="heat-table">
+    <caption class="heat-visually-hidden">{{ 'What happens at each number of simultaneous visitors'|t('heat') }}</caption>
     <thead>
         <tr>
-            <th>{{ 'Visitors'|t('heat') }}</th>
-            <th>{{ 'Requests/s'|t('heat') }}</th>
-            <th>{{ 'Load'|t('heat') }}</th>
-            <th>{{ 'Typical'|t('heat') }}</th>
-            <th>{{ 'Slowest 5%'|t('heat') }}</th>
-            <th>{{ 'In flight'|t('heat') }}</th>
-            <th>{{ 'Waiting'|t('heat') }}</th>
-            <th></th>
+            <th scope="col">{{ 'Visitors'|t('heat') }}</th>
+            <th scope="col">{{ tag('abbr', { text: 'Requests/s'|t('heat'), title: 'requests per second'|t('heat') }) }}</th>
+            <th scope="col">{{ 'Load'|t('heat') }}</th>
+            <th scope="col">{{ 'Typical'|t('heat') }}</th>
+            <th scope="col">{{ 'Slowest 5%'|t('heat') }}</th>
+            <th scope="col">{{ 'In flight'|t('heat') }}</th>
+            <th scope="col">{{ 'Waiting'|t('heat') }}</th>
+            <th scope="col">{{ 'Verdict'|t('heat') }}</th>
         </tr>
     </thead>
     <tbody>
         {% for row in projection.rows %}
             <tr>
-                <td>{{ fmt.count(row.users) }}</td>
+                <th scope="row">{{ fmt.count(row.users) }}</th>
                 <td>{{ fmt.rate(row.throughput) }}</td>
                 <td>
-                    <span class="heat-bar" title="{{ (row.utilization * 100)|number_format(0) }}%">
-                        <span class="heat-bar__fill heat-bar__fill--{{ row.verdict.value }}"
-                              style="width: {{ min(100, (row.utilization * 100)|round) }}%"></span>
+                    <span class="heat-load">
+                        <span class="heat-bar" aria-hidden="true">
+                            <span class="heat-bar__fill heat-bar__fill--{{ row.verdict.value }}"
+                                  style="width: {{ min(100, (row.utilization * 100)|round) }}%"></span>
+                        </span>
+                        <span class="heat-load__value">{{ (row.utilization * 100)|number_format(0) }}%</span>
                     </span>
                 </td>
                 <td>{{ fmt.duration(row.p50SecondsOrNull()) }}</td>
@@ -123,10 +135,8 @@
                 <td><span class="heat-verdict heat-verdict--{{ row.verdict.value }}">{{ row.verdict.label() }}</span></td>
             </tr>
             {% if row.notes is not empty %}
-                <tr>
-                    <td colspan="8" style="text-align: left; white-space: normal; padding-top: 0; border-bottom: 1px solid var(--hairline-color);">
-                        <span class="light">{{ row.notes|join(' ') }}</span>
-                    </td>
+                <tr class="heat-row-note">
+                    <td colspan="8">{{ row.notes|join(' ') }}</td>
                 </tr>
             {% endif %}
         {% endfor %}
@@ -136,10 +146,10 @@
 {% if bottleneck %}
     <h2>{{ bottleneck.title }}</h2>
 
-    <p style="max-width: 74ch;">{{ bottleneck.summary }}</p>
+    <p class="heat-prose">{{ bottleneck.summary }}</p>
 
     {% if second %}
-        <p class="light" style="max-width: 74ch;">
+        <p class="heat-prose light">
             {{ 'Fix it and the next wall is {resource}, at {rate} requests per second.'|t('heat', {
                 resource: second.center.phrase(),
                 rate: fmt.rate(second.ceilingOrNull()),

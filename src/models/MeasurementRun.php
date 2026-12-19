@@ -13,6 +13,9 @@ namespace justinholtweb\heat\models;
  */
 final class MeasurementRun
 {
+    /** The `client` value for the built-in Guzzle client. */
+    public const CLIENT_PHP = 'php';
+
     /**
      * @param array<string, ScenarioCost> $costs Keyed by scenario key.
      * @param list<Measurement> $samples Every sample taken, in order.
@@ -22,6 +25,9 @@ final class MeasurementRun
      * @param float $requestFloorMs What a Craft request costs before doing any work of its own.
      * @param float $durationSeconds How long the whole pass took.
      * @param int $requests How many HTTP requests were sent.
+     * @param string $client Which client sent them: `heat-load 1.0.0`, or `php` for the built-in
+     *        one. Kept with the costs because the two time a request from different places, and a
+     *        figure is easier to argue with when you know who measured it.
      */
     public function __construct(
         public readonly array $costs = [],
@@ -33,6 +39,7 @@ final class MeasurementRun
         public readonly float $durationSeconds = 0.0,
         public readonly int $requests = 0,
         public readonly bool $aborted = false,
+        public readonly string $client = self::CLIENT_PHP,
     ) {
     }
 
@@ -53,6 +60,7 @@ final class MeasurementRun
             'durationSeconds' => $this->durationSeconds,
             'requests' => $this->requests,
             'aborted' => $this->aborted,
+            'client' => $this->client,
             // Individual samples are deliberately not stored. A pass takes a few hundred, they are
             // only interesting while the spread is being read, and keeping them would put megabytes
             // of noise in the database for every run.

@@ -5,7 +5,76 @@ All notable changes to Heat are documented here.
 Heat follows [semantic versioning](https://semver.org). The major version tracks Craft, so 5.x
 supports Craft 5 — the same convention the rest of the family uses.
 
-## 5.0.0 — unreleased
+## 5.1.0 — unreleased
+
+Adds heat-load, MCP, GraphQL, a custom sidebar label and icon, and an accessibility pass. Nothing in
+the database changes, and every existing setting keeps its meaning.
+
+### heat-load
+
+- The measurement pass can be sent by **`heat-load`**, a separate Go binary, instead of the built-in
+  PHP client. It isn't one of the PHP workers the pass is counting, it can run from another machine,
+  and it times DNS, connect, TLS and first byte for every request. Heat still decides everything —
+  pages, samples, tokens, the throwaway account and the arithmetic — and writes it down as a plan;
+  the client only executes it.
+- Both clients report through the same events and are read by the same code, so the same response
+  becomes the same measurement whichever client received it. The instrumentation header is passed
+  through untouched and decoded in one place.
+- A **Load generator** setting: automatic (heat-load if it can be found and run, otherwise the
+  built-in client, with a note saying which and why), heat-load only, or the built-in client. A
+  **heat-load binary** setting takes a path or an environment variable; otherwise Heat looks in
+  `HEAT_LOAD_BINARY`, `vendor/bin` and the `PATH`, and only ever runs an existing, executable file.
+- The binary is spawned without a shell, gets the plan on stdin rather than the command line, and is
+  stopped if it outlives the pass's time budget by thirty seconds.
+- `craft heat/measure --driver=auto|binary|php` chooses the client for one pass.
+- **Remote passes**: `craft heat/measure/plan` writes a plan (mode `0600`, valid for up to an hour)
+  for `heat-load run` to execute anywhere, and `craft heat/measure/ingest` reads the results back,
+  deletes the plan's throwaway account, runs the editor and queue probes here and stores the costs.
+  Only results for a plan this site issued, and that hasn't expired, are accepted.
+- Every run records which client measured it, shown on the overview, on each run, in the console
+  and through MCP.
+- A pass that can't run on production is now refused when the button is pressed, with the reason,
+  rather than failing later in the queue.
+
+### MCP
+
+- Seven tools on Craft's MCP server, on Craft 5.12.1+: `heat_status`, `heat_project`,
+  `heat_mixes_list`, `heat_machine`, `heat_runs_list`, `heat_run_get` and `heat_measure`. Each
+  requires control panel access and a Heat permission, and checks both again when it runs.
+  `heat_measure` only queues a pass. Nothing registers on earlier Craft, so the plugin still installs
+  on 5.3+.
+- MCP, GraphQL and `heat/capacity --json` share one presenter, so the three can't drift. The names
+  and shapes match Heat 6.
+
+### GraphQL
+
+- `heatCapacity`, `heatRuns`, `heatRun` and `heatMixes`, behind a new `heatProjections:read` scope
+  and never answered on the public schema. No machine report, environment details or control panel
+  URLs are exposed.
+
+### Console JSON
+
+- `heat/capacity --json` keeps every key it has always printed and adds the presenter's fields
+  alongside them. Infinite values — a response time past saturation — are now `null` instead of
+  making the encoder fail.
+- Console colour follows `NO_COLOR`.
+
+### Control panel sidebar
+
+- `navLabel`, `navIcon` and `navIconSvg` settings for the sidebar label and icon. A pasted SVG is
+  sanitised every time it's drawn, and a bad value falls back to the default instead of breaking
+  the nav. Craft's own Control Panel Navigation overrides still win.
+
+### Accessibility
+
+- A pass over every screen against WCAG 2.2 AA; see `ACCESSIBILITY.md` for what was checked, what
+  changed and what is still open. In short: table captions and header scopes, text colours that
+  reach 4.5:1 (the green and orange used before did not), a load percentage beside every load bar,
+  a written severity on every coloured note, a live status line for a queued pass, error messages
+  tied to their settings fields, and a traffic-mix picker that no longer reloads the page as you
+  arrow through it.
+
+## 5.0.0 — 2026-08-17
 
 Initial release.
 

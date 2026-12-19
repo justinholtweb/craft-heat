@@ -127,6 +127,72 @@ seen and often the most surprising line in the report.
 
 ---
 
+## heat-load: a client that isn't one of the workers
+
+The pass is the same whichever client sends it — the same pages, the same signed tokens, the same
+sequential requests, the same arithmetic afterwards. What `heat-load` changes is *who* sends them,
+for three reasons:
+
+1. **It isn't one of the PHP workers being counted.** The built-in client runs inside PHP, and a
+   pass started from the control panel runs in a queue job — which, with Craft's default queue
+   runner, is itself a request occupying a worker. For a few dozen sequential requests that is a
+   small distortion rather than a wrong answer, but a separate binary doesn't have it at all.
+2. **It can run from another machine.** Export a plan, run it anywhere, bring the results back.
+   That is the honest place for a client to be.
+3. **Finer timing.** It records DNS, connect, TLS and time-to-first-byte for every request.
+
+Heat still decides everything: which pages, how many samples, the tokens, the throwaway account,
+and all of the arithmetic. `heat-load` only executes the list and reports what came back — and it
+passes the instrumentation header through untouched, so a response becomes a measurement through
+exactly the same code whichever client received it. The editor and queue probes stay in-process,
+because they aren't HTTP.
+
+`heat-load` is a single static binary, built from [`loadgen/`](loadgen/README.md); the protocol
+between it and Heat is [`loadgen/PROTOCOL.md`](loadgen/PROTOCOL.md).
+
+### Locally
+
+Put the binary where Heat will find it — `vendor/bin/heat-load`, anywhere on the `PATH`, or a path
+in `HEAT_LOAD_BINARY` or the **heat-load binary** setting — and the next pass uses it. The
+**Load generator** setting decides what happens when it can't:
+
+| Setting | Behaviour |
+| --- | --- |
+| **Automatic** (default) | heat-load if it can be found and run, otherwise the built-in client. The run says which was used, and why. |
+| **heat-load only** | heat-load, or the pass fails with the reason. Nothing falls back quietly. |
+| **The built-in PHP client** | Guzzle, inside PHP, as before. |
+
+Heat spawns the binary with `proc_open()` and an argument array — no shell — and hands it the plan
+on stdin, never on the command line or in a temporary file, because the plan holds probe tokens and
+a throwaway password. A binary that runs past the pass's time budget plus thirty seconds is stopped.
+If `proc_open()` is disabled, **Automatic** uses the built-in client and says so.
+
+```bash
+craft heat/measure --driver=binary        # insist on heat-load for this pass
+craft heat/measure --driver=php           # or on the built-in client
+```
+
+Which client measured the costs is shown on the overview, on every run, in the console and in the
+MCP status tool.
+
+### From another machine
+
+```bash
+craft heat/measure/plan --out=plan.json --ttl=900    # on the server
+heat-load run --plan plan.json --out results.jsonl   # anywhere that can reach the site
+craft heat/measure/ingest results.jsonl --save       # back on the server
+```
+
+`plan` creates the throwaway account, signs tokens valid for `--ttl` seconds (at most an hour),
+writes the plan with mode `0600`, and prints the command to run. The file is a short-lived
+credential: copy it over SSH rather than a chat window, and delete it afterwards. `ingest` only
+accepts results for a plan this site issued and that hasn't expired, deletes the plan's account,
+runs the editor and queue probes here (Pro), and stores the costs exactly as `heat/measure` does —
+`--save` keeps the projection too. An account whose plan is never ingested is cleared as an orphan
+by the next pass after the plan expires.
+
+---
+
 ## The resources it models
 
 | Resource | Servers | Held for | Runs out when |
@@ -225,7 +291,78 @@ craft heat/capacity --workers=64 --cores=16
 craft heat/capacity --users=500,1000,2500 --save
 craft heat/capacity/machine               # what was read, and what was guessed
 craft heat/capacity/mixes                 # the available traffic mixes
+craft heat/capacity --json                # the projection as JSON, for scripts and heat-load validate
 ```
+
+`--json` keeps every key it has always printed, so scripts reading it keep working, and adds the
+fields the MCP tools and GraphQL use (`mix`, `costsSource`, `measuredAt`, `client`, `ceiling`,
+`comfortableVisitors`, `breakingVisitors`, `walls`, `advice`). Values that are infinite — a response
+time past saturation — are `null`. Console colour follows [`NO_COLOR`](https://no-color.org), and no
+verdict is carried by colour alone.
+
+---
+
+## MCP
+
+On Craft 5.12.1 and later, Heat adds tools to Craft's MCP server, so an assistant connected to the
+site can ask what it can take. On earlier Craft nothing is registered, and the plugin still installs
+on 5.3+.
+
+| Tool | Permission | What it does |
+| --- | --- | --- |
+| `heat_status` | View projections and runs | The ceiling, comfortable and breaking visitor counts, the walls, and whether the costs were measured — for the default mix |
+| `heat_project` | View projections and runs | Projects a mix, optionally for a different machine (`workers`, `cores`, `memoryMb`, `connections`), visitor counts or think time. Never saves |
+| `heat_mixes_list` | View projections and runs | The traffic mixes |
+| `heat_machine` | View projections and runs | What Heat knows about the server, and how it knows it: read, inferred, default or override |
+| `heat_runs_list` | View projections and runs | Kept runs, newest first |
+| `heat_run_get` | View projections and runs | One run in full, replayed against its own machine and costs |
+| `heat_measure` | Start a run | Queues a measurement pass. Never runs it inline, and refuses on production unless Heat's settings allow it |
+
+Every tool needs control panel access as well as the Heat permission, and checks both again when it
+runs. The names and output shapes are the same in Heat 6.
+
+---
+
+## GraphQL
+
+Four read-only queries, behind a **Query Heat projections and runs** scope in the schema editor.
+They are never answered on the public schema, whatever its scopes — a projection says how much
+traffic it takes to knock the site over.
+
+```graphql
+{
+  heatCapacity(mix: "launch", users: [100, 500, 1000]) {
+    costsSource
+    ceiling { resource label rps }
+    comfortableVisitors
+    breakingVisitors
+    rows { visitors rps utilisation p95Ms verdict }
+  }
+  heatRuns(limit: 5) { id mix ceilingRps resource dateCreated }
+  heatMixes { handle label description }
+}
+```
+
+`heatRun(id: Int)` returns one run (the latest without an `id`), with its `projection` replayed from
+what it was taken against. GraphQL carries no machine report, environment details or control panel
+URLs, and cannot start a pass.
+
+---
+
+## Sidebar label and icon
+
+**Settings → Control panel** sets the sidebar label (up to 64 characters), an icon from Craft's
+icon picker, or a pasted `<svg>`. A pasted SVG is sanitised every time it is drawn, and a value Heat
+can't draw falls back to the default rather than breaking the navigation. An override set in
+Craft's own **Settings → Control Panel Navigation** still wins.
+
+---
+
+## Accessibility
+
+Heat's control panel screens target WCAG 2.2 AA. What was checked, how, what changed and what is
+still known to be missing is in [ACCESSIBILITY.md](ACCESSIBILITY.md) — including the parts that
+haven't been verified yet.
 
 ---
 
@@ -237,8 +374,8 @@ craft heat/capacity/mixes                 # the available traffic mixes
 - **Runs** — a projection kept together with the machine and the assumptions it was taken against,
   and replayed from those rather than from today's. Capacity questions are never asked once; the
   interesting form is what changed.
-- **Settings** — machine overrides, so a laptop can project production, and the limits a measurement
-  pass is allowed to push to.
+- **Settings** — machine overrides, so a laptop can project production, the limits a measurement
+  pass is allowed to push to, which client sends it, and the sidebar label and icon.
 
 ---
 
@@ -266,7 +403,8 @@ Planned for Pro: custom scenarios and workload mixes, scheduled projections, and
 
 ## Requirements
 
-Craft CMS 5.3+ and PHP 8.2+. No runtime dependencies.
+Craft CMS 5.3+ and PHP 8.2+. No runtime dependencies. The MCP tools need Craft 5.12.1 or later;
+`heat-load` is optional, and the built-in client is used without it.
 
 ## Installation
 

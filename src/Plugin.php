@@ -4,12 +4,26 @@ namespace justinholtweb\heat;
 
 use Craft;
 use craft\base\Plugin as BasePlugin;
+use craft\events\RegisterComponentTypesEvent;
+use craft\events\RegisterGqlQueriesEvent;
+use craft\events\RegisterGqlSchemaComponentsEvent;
+use craft\events\RegisterGqlTypesEvent;
 use craft\events\RegisterUrlRulesEvent;
 use craft\events\RegisterUserPermissionsEvent;
+use craft\helpers\Html;
 use craft\helpers\UrlHelper;
 use craft\log\MonologTarget;
+use craft\services\Gql;
 use craft\services\UserPermissions;
 use craft\web\UrlManager;
+use justinholtweb\heat\gql\GqlAccess;
+use justinholtweb\heat\gql\queries\HeatQueries;
+use justinholtweb\heat\gql\types\HeatAdviceType;
+use justinholtweb\heat\gql\types\HeatMixType;
+use justinholtweb\heat\gql\types\HeatProjectionRowType;
+use justinholtweb\heat\gql\types\HeatProjectionType;
+use justinholtweb\heat\gql\types\HeatRunType;
+use justinholtweb\heat\gql\types\HeatWallType;
 use justinholtweb\heat\models\Settings;
 use justinholtweb\heat\services\Capacity;
 use justinholtweb\heat\services\Costs;
@@ -18,6 +32,7 @@ use justinholtweb\heat\services\Measure;
 use justinholtweb\heat\services\Runs;
 use justinholtweb\heat\services\Targets;
 use justinholtweb\heat\web\Instrumentation;
+use Throwable;
 use yii\base\Event;
 
 /**
@@ -56,6 +71,9 @@ class Plugin extends BasePlugin
     /** Log category used by everything in the plugin. */
     public const LOG_CATEGORY = 'heat';
 
+    /** The first Craft version whose MCP server Heat's tools are written for. */
+    public const MCP_MIN_CRAFT_VERSION = '5.12.1';
+
     public string $schemaVersion = '1.1.0';
     public bool $hasCpSection = true;
     public bool $hasCpSettings = true;
@@ -89,6 +107,8 @@ class Plugin extends BasePlugin
         $this->registerLogging();
         $this->registerCpUrlRules();
         $this->registerPermissions();
+        $this->registerGraphQl();
+        $this->registerMcp();
 
         // As early as a plugin can act, which matters: everything expensive about a request is
         // still ahead of this point, and only what is ahead can be measured.
@@ -104,6 +124,16 @@ class Plugin extends BasePlugin
     public function isPro(): bool
     {
         return $this->is(self::EDITION_PRO, '>=');
+    }
+
+    /**
+     * Whether this Craft has the MCP server Heat's tools need (5.12.1 or later).
+     */
+    public static function mcpAvailable(?string $craftVersion = null): bool
+    {
+        return version_compare($craftVersion ?? Craft::$app->getVersion(), self::MCP_MIN_CRAFT_VERSION, '>=')
+            && class_exists(\craft\services\Mcp::class)
+            && class_exists(\Mcp\Capability\Attribute\McpTool::class);
     }
 
     protected function createSettingsModel(): Settings
@@ -132,7 +162,99 @@ class Plugin extends BasePlugin
 
         $item['subnav'] = $subnav;
 
+        return $this->customiseNavItem($item, $this->getSettings());
+    }
+
+    /**
+     * The sidebar label and icon from settings: pasted SVG (sanitised every time it is drawn), then
+     * an icon name, then Heat's own icon. Craft's own Settings → Control Panel Navigation overrides
+     * still win, because Craft applies them afterwards. A bad value never breaks the nav — the
+     * sidebar is on every control panel page, and a typo in a plugin setting should not be able to
+     * take it down.
+     *
+     * @param array<string, mixed> $item
+     * @return array<string, mixed>
+     */
+    public function customiseNavItem(array $item, Settings $settings): array
+    {
+        $label = trim((string)$settings->navLabel);
+
+        if ($label !== '') {
+            $item['label'] = mb_substr($label, 0, 64);
+        }
+
+        $svg = trim((string)$settings->navIconSvg);
+        $icon = trim((string)$settings->navIcon);
+
+        try {
+            if ($svg !== '' && Settings::isSvgMarkup($svg)) {
+                $sanitised = Html::svg($svg, true, true, true);
+
+                if ($sanitised !== '') {
+                    $item['icon'] = $sanitised;
+
+                    return $item;
+                }
+            }
+
+            if ($icon !== '' && Settings::iconExists($icon)) {
+                $item['icon'] = $icon;
+            }
+        } catch (Throwable $e) {
+            Craft::warning(
+                sprintf('Couldn’t draw the custom nav icon: %s', $e->getMessage()),
+                self::LOG_CATEGORY,
+            );
+        }
+
         return $item;
+    }
+
+    /**
+     * MCP tools, on Craft 5.12.1 and later. Nothing here touches an MCP class on older Craft,
+     * where the server doesn't exist, so the plugin still installs on 5.3+.
+     */
+    private function registerMcp(): void
+    {
+        if (!self::mcpAvailable()) {
+            return;
+        }
+
+        Event::on(
+            \craft\services\Mcp::class,
+            \craft\services\Mcp::EVENT_REGISTER_CAPABILITY_TYPES,
+            static function(RegisterComponentTypesEvent $event) {
+                $event->types[] = mcp\HeatTools::class;
+            },
+        );
+    }
+
+    /**
+     * Read-only GraphQL queries for projections, runs and mixes, behind the `heatProjections:read`
+     * scope and never on the public schema.
+     */
+    private function registerGraphQl(): void
+    {
+        Event::on(Gql::class, Gql::EVENT_REGISTER_GQL_TYPES, function(RegisterGqlTypesEvent $event) {
+            $event->types[] = HeatProjectionType::class;
+            $event->types[] = HeatWallType::class;
+            $event->types[] = HeatProjectionRowType::class;
+            $event->types[] = HeatAdviceType::class;
+            $event->types[] = HeatRunType::class;
+            $event->types[] = HeatMixType::class;
+        });
+
+        Event::on(Gql::class, Gql::EVENT_REGISTER_GQL_QUERIES, function(RegisterGqlQueriesEvent $event) {
+            $event->queries = array_merge($event->queries, HeatQueries::getQueries());
+        });
+
+        Event::on(Gql::class, Gql::EVENT_REGISTER_GQL_SCHEMA_COMPONENTS, function(RegisterGqlSchemaComponentsEvent $event) {
+            $event->queries[Craft::t('heat', 'Heat')] = [
+                GqlAccess::SCOPE . ':read' => [
+                    'label' => Craft::t('heat', 'Query Heat projections and runs (heatCapacity, heatRuns, heatRun, heatMixes). Never available on the public schema.'),
+                ],
+            ];
+        });
     }
 
     private function registerLogging(): void

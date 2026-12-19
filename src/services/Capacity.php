@@ -5,6 +5,7 @@ namespace justinholtweb\heat\services;
 use craft\base\Component;
 use justinholtweb\heat\capacity\CapacityModel;
 use justinholtweb\heat\capacity\Projection;
+use justinholtweb\heat\helpers\Presenter;
 use justinholtweb\heat\models\Presets;
 use justinholtweb\heat\models\ScenarioCost;
 use justinholtweb\heat\models\Settings;
@@ -67,5 +68,59 @@ class Capacity extends Component
     public function project(?string $mix = null, ?array $ladder = null): Projection
     {
         return $this->model($this->workload($mix))->project($ladder);
+    }
+
+    /**
+     * Projects with explicit inputs: a mix, a ladder, a think time and machine overrides.
+     *
+     * The one route the console, the MCP tools and GraphQL all take, so a question asked three ways
+     * gets one answer. An unknown mix falls back to the default rather than failing, because a
+     * projection for the wrong mix is visibly labelled as such and an error teaches nothing.
+     *
+     * @param list<int>|null $ladder Visitor counts; null uses the default ladder.
+     * @param array<string, int|float> $overrides Resource fields, as {@see \justinholtweb\heat\models\Resources::withOverrides()} takes them.
+     */
+    public function projectFor(?string $mix = null, ?array $ladder = null, ?float $thinkTimeSeconds = null, array $overrides = []): Projection
+    {
+        $workload = $this->workload($this->mixOrDefault($mix));
+
+        if ($thinkTimeSeconds !== null && $thinkTimeSeconds >= 0) {
+            $workload = $workload->withThinkTime($thinkTimeSeconds);
+        }
+
+        $resources = Plugin::getInstance()->machine->resources();
+
+        if ($overrides !== []) {
+            $resources = $resources->withOverrides($overrides);
+        }
+
+        return (new CapacityModel($resources, $workload))->project($ladder);
+    }
+
+    /**
+     * The mix handle to use: the one asked for if it exists, otherwise the configured default.
+     */
+    public function mixOrDefault(?string $mix): string
+    {
+        if ($mix !== null && array_key_exists($mix, Presets::mixes())) {
+            return $mix;
+        }
+
+        /** @var Settings $settings */
+        $settings = Plugin::getInstance()->getSettings();
+
+        return array_key_exists($settings->defaultMix, Presets::mixes()) ? $settings->defaultMix : Presets::MIX_BROWSING;
+    }
+
+    /**
+     * The warnings the overview shows above a projection, for the surfaces that have no overview.
+     *
+     * @return list<string>
+     */
+    public function contextWarnings(): array
+    {
+        $plugin = Plugin::getInstance();
+
+        return Presenter::contextWarnings($plugin->isPro(), $plugin->costs->fromAnotherEnvironment());
     }
 }

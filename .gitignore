@@ -6,3 +6,5 @@ composer.lock
 .DS_Store
 .idea
 .phpstan-cache
+/loadgen/dist/
+/loadgen/heat-load
